@@ -48,6 +48,41 @@ We compared two model families across both observation windows (24h and 48h) aga
 
 ---
 
+## Final Held-Out Model Evaluation (2016–2017)
+
+The locked 24-hour Elastic Net model was evaluated on 4,251 station-days with target dates from March 1, 2016 through February 28, 2017 (1,649 exceedances; 38.8%). Imputation and scaling parameters were taken from the training refit; no model tuning or recalibration was performed on the test set.
+
+| Metric | Estimate | 95% CI |
+|---|---:|---:|
+| AUROC | 0.868 | (0.843, 0.892) |
+| Brier score | 0.145 | (0.131, 0.159) |
+| Log loss | 0.445 | (0.405, 0.483) |
+| Calibration intercept | −0.026 | (−0.311, 0.230) |
+| Calibration slope | 1.012 | (0.852, 1.217) |
+| ΔAUROC (model − persistence) | +0.195 | (0.162, 0.231) |
+| ΔBrier (model − persistence) | −0.166 | (−0.194, −0.139) |
+
+95% percentile CIs use 2,000 resamples of nonoverlapping 14-day calendar blocks, keeping all stations together and retaining the final partial block. Paired baseline comparisons use the 4,170 station-days with available persistence predictions (persistence AUROC 0.673; Brier score 0.311). Uncertainty is conditional on the fitted model.
+
+### Cross-Validation versus Held-Out Performance
+
+| Validation design | Pooled AUROC | Brier score | Log loss | Calibration intercept | Calibration slope |
+|---|---:|---:|---:|---:|---:|
+| Random 5-fold | 0.879 | 0.140 | 0.440 | 0.000 | 1.067 |
+| Blocked temporal 6-fold | 0.873 | 0.144 | 0.452 | −0.018 | 1.059 |
+| Spatio-temporal LOSO | 0.890 | 0.132 | 0.424 | −0.406 | 1.222 |
+| Held-out test | 0.868 | 0.145 | 0.445 | −0.026 | 1.012 |
+
+These CV metrics are calculated from pooled out-of-fold predictions, rather than averaging fold-specific metrics as in the earlier summary. Blocked temporal CV reduced observed AUROC optimism from 0.0106 to 0.0044 (58.9% reduction) and was closest to held-out performance for four of five metrics. LOSO evaluates a different setting (unseen stations in an earlier year), so its difference from test performance should not be interpreted solely as validation bias.
+
+### Subgroup Performance & Confident Misclassifications
+
+* Station-level AUROC ranged from 0.849 to 0.891; seasonal AUROC ranged from 0.839 (spring) to 0.896 (autumn). Autumn risk was underestimated by 6.7 percentage points on average. Seasonal prevalence changes between training and test highlight temporal drift.
+* Of 1,334 confident predictions (probability ≤ 0.10 or ≥ 0.90), 55 were incorrect (26 false negatives and 29 false positives; 4.1% conditional error rate).
+* Winter accounted for 31 of 55 confident errors. Four target dates accounted for 28 errors, illustrating temporal and spatial clustering.
+* Changes in exceedance status accounted for 47 of 55 confident errors. Among confident predictions with available prior-day status, error rates were 22.5% during transitions versus 0.7% during persistent conditions.
+* Overall discrimination and calibration were strong, but aggregate metrics masked seasonal differences and difficulty predicting abrupt pollution changes. Subgroup and error analyses are exploratory; the single-year, 12-station evaluation limits generalizability. Future work could investigate meteorological forecasts and external validation.
+
 ## Data Engineering Challenges
 * Missingness: The dataset contains known missing values. The modeling pipeline must address informative missing data resulting from gaps in the monitoring site sensor records.
 * Temporal Drift: Manage class imbalance and handle seasonal environmental drift across the longitudinal hourly observations.
@@ -69,9 +104,6 @@ Modeling Evaluation: Andreas
 
 Project write-up/presentation: Everyone 
 
-# Tasks to be completed: 
-Data Cleaning, handling of missing data, descriptive analysis, predictor/Variable Selection, Cross Validation Process, Model fitting, etc.
-
 # Repository layout
 
 ```
@@ -83,32 +115,41 @@ scripts/model1_elastic_net.R         fits nested-CV Elastic Net models (24h & 48
 scripts/model2_xgboost.R             fits nested-CV XGBoost models (24h & 48h)*
 scripts/compare_models.R             compiles cross-scheme comparison tables and ROC coordinates
 scripts/paired_bootstrap.R           runs B = 2,000 paired 14-day block-bootstrap comparisons
-707_finalproj_code.qmd               full analysis report: EDA, cleaning log, CV, modeling & selection
+scripts/evaluate_final_model.R       evaluates locked model, compares CV, and generates evaluation outputs
+707_finalproj_code.qmd               full analysis report: EDA, cleaning log, CV, modeling, selection & evaluation
 data/raw/                            hourly CSVs from UCI (gitignored, ~32 MB)
 data/processed/                      station_day_features.csv, cleaning_log.csv, model RDS objects
 output/final_model.rds               locked 24-hour Elastic Net model refit on full 2013–2015 training set
 output/oof_predictions.csv           out-of-fold predictions for the selected model across CV schemes
 output/model_comparison_summary.rds  compiled comparison tables and ROC curve data
 output/paired_bootstrap_results.rds  paired 14-day block-bootstrap draws and 95% CIs
+output/final_test_predictions.csv    held-out predictions and observed outcomes
+output/final_test_performance.csv    held-out performance summary
+output/final_test_bootstrap_ci.csv   held-out block-bootstrap confidence intervals
+output/final_test_bootstrap_results.rds  held-out bootstrap draws
+output/validation_performance_comparison.csv  pooled CV and held-out metrics
+output/                             additional evaluation CSVs and 11 evaluation figures
 ```
 
-To reproduce the analysis table from a fresh clone:
+To reproduce the full analysis from a fresh clone, install the required R packages and Quarto, then run from the repository root in a terminal:
 
-```r
+```bash
 # 1. Download raw hourly data and build the station-day modeling table
 Rscript scripts/download_data.R
 Rscript scripts/build_features.R
 
 # 2. Generate CV folds, fit models, compare schemes, and run paired block bootstrap
 Rscript scripts/cv_and_preprocess.R
-Rscript scripts/fit_enet.R
-Rscript scripts/fit_xgboost.R
+Rscript scripts/model1_elastic_net.R
+Rscript scripts/model2_xgboost.R
 Rscript scripts/compare_models.R
 Rscript scripts/paired_bootstrap.R
 
-# 3. Render the full report
+# 3. Render the full report (saves the selected model and runs evaluation)
 quarto render 707_finalproj_code.qmd
 ```
+
+To regenerate only the final evaluation using the existing matching `output/final_model.rds`, `output/oof_predictions.csv`, and processed feature table, run `Rscript scripts/evaluate_final_model.R` from the repository root. The full QMD runs this evaluation by default (`at_refresh_evaluation <- TRUE`).
 
 # Analysis table (`data/processed/station_day_features.csv`)
 
@@ -126,27 +167,23 @@ One row per station and day *d*, 17,035 rows. The prediction is made at the end 
 
 Cleaning rules and the number of hourly values each touched are in `data/processed/cleaning_log.csv` and in the qmd.
 
-# Open decisions
+# Final Analysis Decisions
 
-* **Prediction window.** The table carries both 24 h and 48 h features. Pick one, or compare them as a secondary analysis; using both at once doubles the feature count with highly correlated columns.
-* **Train/test split.** Currently target days before 2016-03-01 are training (three years) and the final year is test. Change `test_start` in `scripts/build_features.R` if the group prefers a different cut. `season_year` allows rolling-origin validation inside the training years.
-* **Imputation.** `scripts/impute.R` must be fit on the training rows of each fold and applied to the held-out rows; fitting it on the whole table first is leakage.
+* **Prediction window.** Both 24 h and 48 h features were compared; the final model uses 24 h features.
+* **Train/test split.** Target days before 2016-03-01 are training (three years); target days from 2016-03-01 through 2017-02-28 form the held-out test set.
+* **Imputation.** `scripts/impute.R` is fit on training rows and applied to held-out rows; the final evaluation uses the saved training-refit parameters.
 
 # Project Status & Next Steps
 ## Completed
 * Data ingestion, hourly cleaning log, and station-day feature engineering (24h and 48h windows).
-
 * Exploratory data analysis, missingness auditing, and spatio-temporal correlation assessment.
-
-* Leakage-resistant cross-validation framework, nested-CV Elastic Net and XGBoost training, paired 14-day block-bootstrap comparison, and final model lock-in (output/final_model.rds).
+* Leakage-resistant cross-validation framework, nested-CV Elastic Net and XGBoost training, paired 14-day block-bootstrap comparison, and final model lock-in (`output/final_model.rds`).
+* Held-out evaluation of the locked model, including discrimination, calibration, persistence comparison, and block-bootstrap confidence intervals.
+* Comparison of pooled CV estimates with held-out performance, station and season subgroup evaluation, and confident misclassification analysis.
+* Integration of model evaluation, discussion, and limitations into the QMD; successful local rendering of the complete report.
 
 ## Remaining
-
-* One-time evaluation of output/final_model.rds on the untouched 2016–2017 held-out test set (period == "test").
-
-* Comparison of held-out test discrimination, Brier score, and calibration against the three CV estimates to verify which validation design best tracked true future performance.
-
-* Subgroup evaluation (by station and season), error analysis of confident misclassifications, and final report/presentation synthesis.
+* Final group review and report/presentation synthesis, as needed for submission.
 
 # Data source and license
 

@@ -1,0 +1,5 @@
+pollution_transition,n,n_confident,n_confident_fp,n_confident_fn,n_confident_errors,confident_coverage,overall_confident_error_rate,conditional_confident_error_rate
+Exceedance to non-exceedance,652,158,28,0,28,0.24233128834355827,0.04294478527607362,0.17721518987341772
+Non-exceedance to exceedance,644,51,0,19,19,0.07919254658385093,0.029503105590062112,0.37254901960784315
+Persistent exceedance,972,306,0,7,7,0.3148148148148148,0.00720164609053498,0.02287581699346405
+Persistent non-exceedance,1902,789,1,0,1,0.4148264984227129,5.257623554153522e-4,0.0012674271229404308

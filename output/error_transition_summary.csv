@@ -1,0 +1,5 @@
+error_category,pollution_transition,n,proportion
+Confident false negative,Non-exceedance to exceedance,19,0.7307692307692307
+Confident false negative,Persistent exceedance,7,0.2692307692307692
+Confident false positive,Exceedance to non-exceedance,28,0.9655172413793104
+Confident false positive,Persistent non-exceedance,1,0.034482758620689655
