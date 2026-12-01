@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Section 2.7: Comparison of Models 1 (Elastic Net), 2 (XGBoost), and Persistence Baseline
+# Comparison of Models 1 (Elastic Net), 2 (XGBoost), and Persistence Baseline
 #
 # Run from the top level of the repo, after scripts/model1_elastic_net.R and scripts/model3_xgboost.R:
 #
@@ -56,7 +56,7 @@ xgb_folds <- xgb_res$fold_metrics |>
   select(window, scheme, cv_fold, fold_id,
          auroc_xgb = auroc, logloss_xgb = logloss, brier_xgb = brier)
 
-# Count excluded missing benchmark rows per fold (Week 8 slide 7 requirement)
+# Count excluded missing benchmark rows per fold
 persist_missing <- oof_combined |>
   filter(window == "24h") |>
   group_by(scheme, cv_fold, fold_id) |>

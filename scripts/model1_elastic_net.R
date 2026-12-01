@@ -69,7 +69,7 @@ fit_nested_enet <- function(X_train, y_train, train_dates,
       family       = "binomial",
       alpha        = a,
       foldid       = foldid,
-      type.measure = "deviance", # Minimizes log loss (Checklist 2.3)
+      type.measure = "deviance", # Minimizes log loss
       standardize  = FALSE       # Already standardized inside prep_fold_data()
     )
     min_cvm <- min(cv_fit$cvm, na.rm = TRUE)
@@ -124,7 +124,7 @@ for (w in windows) {
       train_sub <- train_df[f_info$train_idx, ]
       val_sub   <- train_df[f_info$val_idx, ]
       
-      # 1. Fold-safe imputation and standardization (Checklist 2.3)
+      # 1. Fold-safe imputation and standardization
       prepped <- prep_fold_data(train_sub, val_sub, window = w)
       
       # 2. Inner CV tuning on training fold only
@@ -147,7 +147,7 @@ for (w in windows) {
       p_base   <- as.numeric(prepped$val_df$exceed_today[base_obs])
       y_base   <- prepped$y_val[base_obs]
       
-      # Extract coefficients for predictor stability tracking (Checklist 2.4)
+      # Extract coefficients for predictor stability tracking
       coefs_min <- extract_enet_coefs(tuned$cv_fit, s = "lambda.min") |>
         mutate(window = w, scheme = s, fold_id = f_info$fold_id, rule = "lambda.min")
       coefs_1se <- extract_enet_coefs(tuned$cv_fit, s = "lambda.1se") |>
@@ -221,7 +221,7 @@ scheme_summary <- fold_metrics |>
   )
 
 # ---- 3. Refit Elastic Net on All Training Data (2013-2015) -------------------
-# Fits on all of train_df using the same common-scale standardization (Checklist 2.4)
+# Fits on all of train_df using the same common-scale standardization
 
 refit_full_train <- function(window_choice) {
   prepped_full <- prep_fold_data(train_df, test_df, window = window_choice)

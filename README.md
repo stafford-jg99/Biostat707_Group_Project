@@ -88,21 +88,10 @@ These CV metrics are calculated from pooled out-of-fold predictions, rather than
 * Temporal Drift: Manage class imbalance and handle seasonal environmental drift across the longitudinal hourly observations.
 
 # Group Members and Roles (Name, Email)
-1. Andreas Tjavaras (andreas.tjavaras@duke.edu):
-2. Tim Deng (tim.deng@duke.edu):
-3. Joe Stafford (joseph.stafford@duke.edu): 
-4. JT Rapp (jt.rapp@duke.edu):
-
-# Tentative Assignment of Roles (subject to change as project advances):
-Data Wrangling: Joe, Tim 
-
-Descriptive Analysis: Joe, Tim
-
-Modeling: JT
-
-Modeling Evaluation: Andreas
-
-Project write-up/presentation: Everyone 
+1. Andreas Tjavaras (andreas.tjavaras@duke.edu): Model Evaluation
+2. Tim Deng (tim.deng@duke.edu): Data Engineering
+3. Joe Stafford (joseph.stafford@duke.edu): Data Engineering
+4. JT Rapp (jt.rapp@duke.edu): Model Development
 
 # Repository layout
 
@@ -172,18 +161,6 @@ Cleaning rules and the number of hourly values each touched are in `data/process
 * **Prediction window.** Both 24 h and 48 h features were compared; the final model uses 24 h features.
 * **Train/test split.** Target days before 2016-03-01 are training (three years); target days from 2016-03-01 through 2017-02-28 form the held-out test set.
 * **Imputation.** `scripts/impute.R` is fit on training rows and applied to held-out rows; the final evaluation uses the saved training-refit parameters.
-
-# Project Status & Next Steps
-## Completed
-* Data ingestion, hourly cleaning log, and station-day feature engineering (24h and 48h windows).
-* Exploratory data analysis, missingness auditing, and spatio-temporal correlation assessment.
-* Leakage-resistant cross-validation framework, nested-CV Elastic Net and XGBoost training, paired 14-day block-bootstrap comparison, and final model lock-in (`output/final_model.rds`).
-* Held-out evaluation of the locked model, including discrimination, calibration, persistence comparison, and block-bootstrap confidence intervals.
-* Comparison of pooled CV estimates with held-out performance, station and season subgroup evaluation, and confident misclassification analysis.
-* Integration of model evaluation, discussion, and limitations into the QMD; successful local rendering of the complete report.
-
-## Remaining
-* Final group review and report/presentation synthesis, as needed for submission.
 
 # Data source and license
 

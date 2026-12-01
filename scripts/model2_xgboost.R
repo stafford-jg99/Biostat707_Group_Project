@@ -1,14 +1,14 @@
 #!/usr/bin/env Rscript
-# Model 3: Gradient Boosted Decision Trees (XGBoost)
+# Model 2: Gradient Boosted Decision Trees (XGBoost)
 #
 # Run from the top level of the repo, after scripts/cv_and_preprocess.R:
 #
-#     Rscript scripts/model3_xgboost.R
+#     Rscript scripts/model2_xgboost.R
 #
 # Writes:
-#   output/model3_xgb_results.rds          full CV metrics, per-fold tuning
+#   output/model2_xgb_results.rds          full CV metrics, per-fold tuning
 #                                          summaries, OOF predictions, and refits
-#   data/processed/model3_xgb_results.rds  copy in data/processed/
+#   data/processed/model2_xgb_results.rds  copy in data/processed/
 
 suppressPackageStartupMessages({
   library(tidyverse)
@@ -100,7 +100,7 @@ extract_xgb_cv_best <- function(cv_obj) {
 }
 
 # ---- 2. Inner 5-Fold Temporal CV Tuning & Early Stopping ---------------------
-# Hyperparameter search grid & fixed parameters (Checklist 2.6):
+# Hyperparameter search grid & fixed parameters:
 #   - max_depth (interaction depth d): {2, 3, 4, 6}
 #   - nrounds (number of trees B): up to 1500, chosen via early stopping (50 rounds)
 #   - learning_rate (eta): 0.05
@@ -338,9 +338,9 @@ xgb_results <- list(
   refit_48h      = refit_48h
 )
 
-saveRDS(xgb_results, file.path("output", "model3_xgb_results.rds"))
-saveRDS(xgb_results, file.path("data", "processed", "model3_xgb_results.rds"))
+saveRDS(xgb_results, file.path("output", "model2_xgb_results.rds"))
+saveRDS(xgb_results, file.path("data", "processed", "model2_xgb_results.rds"))
 
-message("Saved XGBoost results to output/model3_xgb_results.rds")
+message("Saved XGBoost results to output/model2_xgb_results.rds")
 print(scheme_summary |> select(window, scheme, n_folds, auroc_mean, auroc_sd,
                                brier_mean, persist_auroc, median_depth, mean_nrounds))

@@ -13,13 +13,16 @@ library(tidyverse) # add other libraries as needed
 library(naniar)
 library(gt)
 library(glmnet)
+library(flextable)
+library(officer)
+library(scales)
+library(splines)
+library(grid)
+library(gridExtra)
 
 ## data read in 
 files <- list.files("data/raw", pattern = "\\.csv$", full.names = TRUE)
 air_qual_data <- do.call(rbind, lapply(files, read.csv))
-
-
-
 ```
 
 ## Data Cleaning & Exploratory Analysis - JS
@@ -453,7 +456,7 @@ Secondly, we are relying on a 12-location dataset; thus, our model is susceptibl
 make_cv_gt_table(
   cv_fold_summaries,
   scheme_name    = "random_5fold",
-  table_title    = "Table 2a: Naive Stratified 5-Fold Cross-Validation Split Summary (train)",
+  table_title    = "Naive Stratified 5-Fold Cross-Validation Split Summary (train)",
   table_subtitle = "Each training station-day is randomly assigned to one validation fold, stratified by exceedance"
 )
 ```
@@ -467,7 +470,7 @@ The first validation scheme is a naive stratified 5-fold cross-validation. This 
 make_cv_gt_table(
   cv_fold_summaries,
   scheme_name    = "blocked_gap_6fold",
-  table_title    = "Table 2.b: Blocked Temporal 6-Fold Cross-Validation Split Summary (train)",
+  table_title    = "Blocked Temporal 6-Fold Cross-Validation Split Summary (train)",
   table_subtitle = "Contiguous 6-month validation blocks across all 12 stations with a ±7-day buffer excluded from training"
 )
 ```
@@ -481,7 +484,7 @@ Our second validation design specifically accounts for adjacent-day autocorrelat
 make_cv_gt_table(
   cv_fold_summaries,
   scheme_name    = "spatiotemporal_loso_12fold",
-  table_title    = "Table 2.c: Spatio-Temporal Leave-One-Site-Out (12-Fold) Split Summary (train)",
+  table_title    = "Spatio-Temporal Leave-One-Site-Out (12-Fold) Split Summary (train)",
   table_subtitle = "Trained on 11 stations in 2013–2014 and validated on the held-out 12th station in 2015"
 )
 ```
@@ -526,15 +529,15 @@ enet_res$scheme_summary |>
   arrange(Window, Scheme) |>
   knitr::kable(
     align = "llrrrrr",
-    caption = "Table 2.2. Elastic Net out-of-fold performance across validation schemes and observation windows (2013–2015 training period)."
+    caption = "Elastic Net out-of-fold performance across validation schemes and observation windows (2013–2015 training period)."
   )
 ```
 
-Table 2.2 summarizes Elastic Net out-of-fold performance across the three cross-validation designs and both observation windows. Across every validation scheme, the 24-hour window outperformed the 48-hour window on discrimination and probability accuracy. For example, compared to the 48 hour window the 24 hour window achieved higher AUROC (0.874 vs. 0.867), lower log loss (0.452 vs. 0.469), and a lower Brier score (0.144 vs. 0.150) under Blocked Temporal CV. Although final window selection is deferred until comparing against XGBoost, this consistent gap suggests that averaging over 48 hours dilutes recent atmospheric shifts rather than adding useful signal. In all schemes and windows, Elastic Net substantially outperformed the persistence baseline by 0.17 to 0.19 AUROC.
+This table summarizes Elastic Net out-of-fold performance across the three cross-validation designs and both observation windows. Across every validation scheme, the 24-hour window outperformed the 48-hour window on discrimination and probability accuracy. For example, compared to the 48 hour window the 24 hour window achieved higher AUROC (0.874 vs. 0.867), lower log loss (0.452 vs. 0.469), and a lower Brier score (0.144 vs. 0.150) under Blocked Temporal CV. Although final window selection is deferred until comparing against XGBoost, this consistent gap suggests that averaging over 48 hours dilutes recent atmospheric shifts rather than adding useful signal. In all schemes and windows, Elastic Net substantially outperformed the persistence baseline by 0.17 to 0.19 AUROC.
 
 Comparing validation designs reveals two key patterns. First, while removing adjacent-day leakage via Blocked Temporal CV reduced mean Elastic Net AUROC by only 0.005 relative to Naive Random CV (0.879 to 0.874 for 24h), it increased fold-to-fold AUROC standard deviation fivefold (± 0.005 to ± 0.025), demonstrating that naive splitting severely understates temporal performance variability. Second, although Spatio-Temporal LOSO CV yielded the highest raw AUROC (0.891 for 24h), the Persistence AUROC column shows that the held-out 2015 validation year was inherently easier to predict (0.722 vs. 0.684–0.686 across 2013–2015); relative to persistence, the net gain in LOSO (+0.169) was actually smaller than in Blocked Temporal CV (+0.190). Finally, stricter validation consistently produced sparser models, dropping from 18.0 / 36 retained terms in Naive CV to 14.5 / 36 in Blocked CV and 9.5 / 36 in LOSO (24h), indicating that only a compact core of predictors transfers reliably across time and sites
 
-### Table 3: Predictor Selection Stability & Refit Standardized Coefficients
+### Predictor Selection Stability & Refit Standardized Coefficients
 
 ```{r}
 #| label: tbl-2-enet-stability
@@ -559,18 +562,18 @@ enet_res$table_2_3_24h |>
   ) |>
   knitr::kable(
     align = "lllcrrrrrr",
-    caption = "Table 3 Elastic Net (24 h window) standardized coefficients on the full training set and predictor selection frequencies across cross-validation schemes."
+    caption = "Elastic Net (24 h window) standardized coefficients on the full training set and predictor selection frequencies across cross-validation schemes."
   )
 ```
 
 After refitting the 24-hour Elastic Net model on the full 2013–2015 training set, we identified a compact core of eight predictors selected in 100% of folds across all three cross-validation designs: the 23:00 (11:00 PM) PM2.5 reading, 24-hour mean southerly wind component, 24-hour minimum barometric pressure, 24-hour peak and mean ozone concentrations, 24-hour peak wind speed, 24-hour cumulative rainfall, and calendar month. None of these eight predictors changed sign across Blocked Temporal CV folds, indicating highly stable directional effects. On a standardized scale (per 1-SD increase), the 23:00 PM2.5 reading dominates the model (Std. Beta = +1.679, OR = 5.36), carrying more than triple the odds ratio of the next strongest predictor—southerly wind transport (Std. Beta = +0.561, OR = 1.75). This confirms that the latest PM2.5 concentration right before midnight is far more informative than the prior day's 24-hour mean (OR = 0.97) or peak (OR = 1.00). The meteorological predictors also act in the expected physical directions: southerly wind transport (OR = 1.75) and higher minimum barometric pressure (+0.481, OR = 1.62) increase next-day exceedance odds, whereas stronger peak winds (-0.203, OR = 0.82) and cumulative rainfall (-0.028, OR = 0.97) reduce exceedance odds.
 
-Table 2 also highlights how aggressively Elastic Net prunes redundant and collinear summaries. Of the 40 total model terms, 22 are shrunk exactly to zero in the full refit, with entire redundant families—including all three dew-point summaries and all categorical season indicators—dropped in 100% of folds. Meanwhile, secondary predictors exhibit clear instability under stricter validation: several terms selected in 100% of Naive Random CV folds—including 24-hour mean carbon monoxide, peak sulfur dioxide, peak nitrogen dioxide, and mean PM10—drop to 0–8% selection in Spatio-Temporal LOSO CV. Together, these patterns show that while the core physical signal is highly stable, secondary pollutant and calendar terms mostly reflect collinear trade-offs or localized patterns that do not generalize reliably to unseen stations in a future year
+This also highlights how aggressively Elastic Net prunes redundant and collinear summaries. Of the 40 total model terms, 22 are shrunk exactly to zero in the full refit, with entire redundant families—including all three dew-point summaries and all categorical season indicators—dropped in 100% of folds. Meanwhile, secondary predictors exhibit clear instability under stricter validation: several terms selected in 100% of Naive Random CV folds—including 24-hour mean carbon monoxide, peak sulfur dioxide, peak nitrogen dioxide, and mean PM10—drop to 0–8% selection in Spatio-Temporal LOSO CV. Together, these patterns show that while the core physical signal is highly stable, secondary pollutant and calendar terms mostly reflect collinear trade-offs or localized patterns that do not generalize reliably to unseen stations in a future year
 
-### Figure 1: Refit Elastic Net Standardized Coefficients
+### Refit Elastic Net Standardized Coefficients
 
 ```{r}
-#| label: fig-1-enet-coefs
+#| label: fig-enet-coefs
 #| fig-width: 9
 #| fig-height: 7
 enet_res$table_2_3_24h |>
@@ -614,19 +617,18 @@ enet_res$table_2_3_24h |>
 
 We fit a gradient-boosted decision tree ensemble (`xgboost`) minimizing binomial log loss (`objective = "binary:logistic"`, `tree_method = "hist"`). Unlike regularized logistic regression, boosted trees automatically capture non-linear threshold effects and high-order interactions between meteorological stagnation (wind vectors, dew point, pressure) and prior-day aerosol loading without pre-specifying interaction terms.
 
-- **Hyperparameter Search Range & Early Stopping:** We fix the learning rate (`eta`) at $0.05$, row subsampling (`subsample`) at $0.80$, column subsampling (`colsample_bytree`) at $0.80$, and minimum leaf Hessian weight (`min_child_weight`) at $5$. Inside each outer training fold, we construct 5 contiguous temporal inner folds and search over interaction depths `max_depth` $\in \{2, 3, 4, 6\}$ with up to `nrounds = 1500` trees, using `early_stopping_rounds = 50` on inner cross-validated log loss (deviance). Because the stopping set is drawn strictly from the inner temporal split of the training fold, the outer held-out fold is never touched during tuning or early stopping.
+We fix the learning rate (`eta`) at $0.05$, row subsampling (`subsample`) at $0.80$, column subsampling (`colsample_bytree`) at $0.80$, and minimum leaf Hessian weight (`min_child_weight`) at $5$. Inside each outer training fold, we construct 5 contiguous temporal inner folds and search over interaction depths `max_depth` $\in \{2, 3, 4, 6\}$ with up to `nrounds = 1500` trees, using `early_stopping_rounds = 50` on inner cross-validated log loss (deviance). Because the stopping set is drawn strictly from the inner temporal split of the training fold, the outer held-out fold is never touched during tuning or early stopping.
 
-- **Native Missing-Value Routing:** Rather than applying station-median imputation, we pass un-imputed `NA` predictor values directly to `xgb.DMatrix(..., missing = NA)`. At each split, XGBoost evaluates sending missing observations left versus right and learns the loss-minimizing default branch direction, allowing the ensemble to exploit informative sensor downtime alongside our explicit outage count features (`n_obs_pm25_*`, `n_outage_*`).
+Rather than applying station-median imputation, we pass un-imputed `NA` predictor values directly to `xgb.DMatrix(..., missing = NA)`. At each split, XGBoost evaluates sending missing observations left versus right and learns the loss-minimizing default branch direction, allowing the ensemble to exploit informative sensor downtime alongside our explicit outage count features (`n_obs_pm25_*`, `n_outage_*`).
 
 ```{r}
-#| label: model3-load
+#| label: model2-load
 #| message: false
-library(gt)
 
-if (!file.exists("data/processed/model3_xgb_results.rds")) {
+if (!file.exists("data/processed/model2_xgb_results.rds")) {
   source("scripts/model2_xgboost.R")
 }
-xgb_res <- readRDS("data/processed/model3_xgb_results.rds")
+xgb_res <- readRDS("data/processed/model2_xgb_results.rds")
 ```
 
 ### Overall XGBoost Performance Across Validation Schemes (24 h vs. 48 h)
@@ -656,15 +658,15 @@ xgb_res$scheme_summary |>
   arrange(Window, Scheme) |>
   knitr::kable(
     align = "llrrrrrr",
-    caption = "Table 4. XGBoost out-of-fold performance across validation schemes and observation windows (2013–2015 training period)."
+    caption = "XGBoost out-of-fold performance across validation schemes and observation windows (2013–2015 training period)."
   )
 ```
 
-Table 3 summarizes XGBoost out-of-fold performance across the three cross-validation designs and both observation windows. Mirroring the Elastic Net results, the 24-hour window outperformed the 48-hour window on every metric across all validation schemes—for example, achieving higher AUROC (0.8749 vs. 0.8693), lower log loss (0.4288 vs. 0.4401), and a lower Brier score (0.1393 vs. 0.1428) under Blocked Temporal CV. This confirms across both linear and tree-based model families that expanding the feature window to 48 hours dilutes recent atmospheric shifts rather than adding predictive signal. Across all schemes and windows, XGBoost substantially outperformed the persistence baseline by 0.17 to 0.22 AUROC.
+This table summarizes XGBoost out-of-fold performance across the three cross-validation designs and both observation windows. Mirroring the Elastic Net results, the 24-hour window outperformed the 48-hour window on every metric across all validation schemes—for example, achieving higher AUROC (0.8749 vs. 0.8693), lower log loss (0.4288 vs. 0.4401), and a lower Brier score (0.1393 vs. 0.1428) under Blocked Temporal CV. This confirms across both linear and tree-based model families that expanding the feature window to 48 hours dilutes recent atmospheric shifts rather than adding predictive signal. Across all schemes and windows, XGBoost substantially outperformed the persistence baseline by 0.17 to 0.22 AUROC.
 
 Comparing validation designs highlights how aggressively flexible tree ensembles exploit spatio-temporal leakage. First, unlike Elastic Net (whose mean AUROC fell by only 0.005), blocking adjacent-day leakage caused 24-hour XGBoost AUROC to drop sharply by 0.0333 (0.9082 in Naive Random CV to 0.8749 in Blocked Temporal CV), while increasing log loss (0.3799 to 0.4288), Brier score (0.1214 to 0.1393), and fold-to-fold AUROC standard deviation more than fourfold (± 0.0073 to ± 0.0298). Second, although Spatio-Temporal LOSO CV again yielded a high raw AUROC (0.9041 for 24h) and the lowest overall Brier score (0.1190), the Persistence AUROC column confirms that the held-out 2015 validation year was inherently easier to predict (0.7221 vs. 0.6843–0.6860 across 2013–2015); relative to persistence, the net gain in LOSO (+0.1820) was smaller than in Blocked Temporal CV (+0.1906). Finally, stricter validation consistently constrained tree complexity: inner tuning selected deeper trees in Naive Random CV (Median Depth = 4 for 24h; 3 for 48h) that could memorize leaked neighbors, but simplified to shallow depth-2 trees across both Blocked Temporal (133 mean trees) and Spatio-Temporal LOSO (167 mean trees) designs, indicating that higher-order interactions do not transfer reliably across temporal gaps or to unseen sites.
 
-### Per-Fold Cross-Validation Tuning Tables (Tables 2.5a–2.5c)
+### Per-Fold Cross-Validation Tuning Tables
 
 ```{r}
 #| label: tbl-5-xgb-folds
@@ -720,39 +722,39 @@ make_xgb_tuning_gt <- function(metrics_df, scheme_name, window_choice = "24h",
     opt_row_striping()
 }
 
-# Table 5.a: Scheme 1 - Naive Stratified Random 5-Fold CV
+# Scheme 1 - Naive Stratified Random 5-Fold CV
 make_xgb_tuning_gt(
   xgb_res$fold_metrics,
   scheme_name    = "random_5fold",
   window_choice  = "24h",
-  table_title    = "Table 2.5a: Model 2 (Gradient Boosting / XGBoost) Tuning — Naive Random 5-Fold CV",
+  table_title    = "Model 2 (Gradient Boosting / XGBoost) Tuning — Naive Random 5-Fold CV",
   table_subtitle = "Tree depth and boosting iterations tuned via inner 5-fold temporal CV early stopping (24 h window)"
 )
 
-# Table 5.b: Scheme 2 - Blocked Temporal 6-Fold CV with 7-Day Gap
+# Scheme 2 - Blocked Temporal 6-Fold CV with 7-Day Gap
 make_xgb_tuning_gt(
   xgb_res$fold_metrics,
   scheme_name    = "blocked_gap_6fold",
   window_choice  = "24h",
-  table_title    = "Table 2.5b: Model 2 (Gradient Boosting / XGBoost) Tuning — Blocked Temporal 6-Fold CV",
+  table_title    = "Model 2 (Gradient Boosting / XGBoost) Tuning — Blocked Temporal 6-Fold CV",
   table_subtitle = "Contiguous 6-month validation blocks with ±7-day buffer; tuned via inner 5-fold temporal CV early stopping (24 h window)"
 )
 
-# Table 5.d: Scheme 3 - Spatio-Temporal Leave-One-Site-Out 12-Fold CV
+# Scheme 3 - Spatio-Temporal Leave-One-Site-Out 12-Fold CV
 make_xgb_tuning_gt(
   xgb_res$fold_metrics,
   scheme_name    = "spatiotemporal_loso_12fold",
   window_choice  = "24h",
-  table_title    = "Table 2.5c: Model 2 (Gradient Boosting / XGBoost) Tuning — Spatio-Temporal LOSO 12-Fold CV",
+  table_title    = "Model 2 (Gradient Boosting / XGBoost) Tuning — Spatio-Temporal LOSO 12-Fold CV",
   table_subtitle = "Trained on 11 stations (2013–2014) and validated on held-out station (2015); tuned via inner 5-fold temporal CV (24 h window)"
 )
 ```
 
-Examining the per-fold XGBoost tuning results (Tables 5.a–5.b) demonstrates how severely naive random splitting masks real-world temporal variability. Under Naive Random 5-Fold CV (Table 2.5a), out-of-fold AUROC is compressed into an artificially tight range of 0.8966 to 0.9159 (SD = 0.0073), with inner tuning consistently favoring deeper, more complex trees (depth = 3–4, 100–140 boosting rounds) capable of exploiting adjacent-day leakage. Once temporal autocorrelation is blocked with a ±7-day gap (Table 2.5b), out-of-fold AUROC spans nearly 9 percentage points across the 6-month blocks—ranging from 0.8325 in Fold 1 (Spring/Summer 2013) to 0.9221 in Fold 6 (Autumn/Winter 2015–2016; SD = 0.0298). Notably, inner CV deviance moves inversely to outer AUROC across these blocks (0.4100 in Fold 1 vs. 0.4484 in Fold 6), reflecting genuine multi-year regime shifts as Beijing's air quality became progressively cleaner and more predictable between 2013 and late 2015. Blocking temporal leakage also simplified the learned tree structure, with four of the six folds (Folds 3–6) dropping to shallow depth = 2 trees (121–200 rounds) rather than relying on higher-order splits.
+Examining the per-fold XGBoost tuning results demonstrates how severely naive random splitting masks real-world temporal variability. Under Naive Random 5-Fold CV, out-of-fold AUROC is compressed into an artificially tight range of 0.8966 to 0.9159 (SD = 0.0073), with inner tuning consistently favoring deeper, more complex trees (depth = 3–4, 100–140 boosting rounds) capable of exploiting adjacent-day leakage. Once temporal autocorrelation is blocked with a ±7-day gap (Table 2.5b), out-of-fold AUROC spans nearly 9 percentage points across the 6-month blocks—ranging from 0.8325 in Fold 1 (Spring/Summer 2013) to 0.9221 in Fold 6 (Autumn/Winter 2015–2016; SD = 0.0298). Notably, inner CV deviance moves inversely to outer AUROC across these blocks (0.4100 in Fold 1 vs. 0.4484 in Fold 6), reflecting genuine multi-year regime shifts as Beijing's air quality became progressively cleaner and more predictable between 2013 and late 2015. Blocking temporal leakage also simplified the learned tree structure, with four of the six folds (Folds 3–6) dropping to shallow depth = 2 trees (121–200 rounds) rather than relying on higher-order splits.
 
-The Spatio-Temporal LOSO per-fold results (Table 5.c) reinforce both hyperparameter stability and within-city spatial transferability. Across all 12 held-out stations in season-year 2015, inner tuning unanimously selected shallow depth = 2 trees (12/12 folds) with virtually identical inner CV deviance (0.4557–0.4593, SD = 0.0011), varying only in early-stopping tree count (124 rounds for Gucheng to 200 for Wanshouxigong). Out-of-fold discrimination varied modestly by 0.033 across Beijing's monitoring network, with the highest AUROC at outer northern/suburban sites such as Huairou (0.9214) and Shunyi (0.9142) and the lowest at central urban sites such as Dongsi (0.8883) and Tiantan (0.8915). Because even the most challenging unseen station achieved an AUROC above 0.888 using shallow two-way interactions, these per-fold results confirm that the predictive signal transfers reliably across sites
+The Spatio-Temporal LOSO per-fold results reinforce both hyperparameter stability and within-city spatial transferability. Across all 12 held-out stations in season-year 2015, inner tuning unanimously selected shallow depth = 2 trees (12/12 folds) with virtually identical inner CV deviance (0.4557–0.4593, SD = 0.0011), varying only in early-stopping tree count (124 rounds for Gucheng to 200 for Wanshouxigong). Out-of-fold discrimination varied modestly by 0.033 across Beijing's monitoring network, with the highest AUROC at outer northern/suburban sites such as Huairou (0.9214) and Shunyi (0.9142) and the lowest at central urban sites such as Dongsi (0.8883) and Tiantan (0.8915). Because even the most challenging unseen station achieved an AUROC above 0.888 using shallow two-way interactions, these per-fold results confirm that the predictive signal transfers reliably across sites
 
-### Figure 2: Early-Stopping Learning Curve & Feature Importance (Gain)
+### Early-Stopping Learning Curve & Feature Importance (Gain)
 
 ```{r}
 #| label: fig-2-xgb-diagnostics
@@ -780,7 +782,7 @@ p_curve <- elog |>
     "Inner Validation Portion (20%)" = "#00539B"
   )) +
   labs(
-    title    = "Figure 2.2a: XGBoost Log Loss by Boosting Round",
+    title    = "XGBoost Log Loss by Boosting Round",
     subtitle = sprintf("Full training set 5-fold inner CV (max_depth = %d, best round = %d)",
                        xgb_res$refit_24h$tuned$best_depth, best_r),
     x        = "Boosting Round (nrounds)",
@@ -796,7 +798,7 @@ p_imp <- xgb_res$refit_24h$importance |>
   ggplot(aes(x = Gain, y = Feature)) +
   geom_col(fill = "#00539B", width = 0.7) +
   labs(
-    title    = "Figure 2.2b: Top 15 Predictors by Relative Gain",
+    title    = "Top 15 Predictors by Relative Gain",
     subtitle = "Share of total log-loss reduction across all splits (24 h refit)",
     x        = "Relative Gain (Share of Total Loss Reduction)",
     y        = NULL
@@ -808,7 +810,7 @@ gridExtra::grid.arrange(p_curve, p_imp, ncol = 2)
 
 ## Comparison of Models and Choice of Final Model - JT
 
-We compare **Model 1 (Elastic Net)**, **Model 2 (Gradient Boosting / XGBoost)**, and the **Persistence Baseline (`exceed_today`)** across identical cross-validation splits for all three validation designs. The persistence baseline is evaluated on the station-days in each validation fold that have a valid current-day exceedance reading ($\ge 20$ observed PM2.5 hours on day $d$; $192$ of $12,784$ training station-days are excluded from the baseline calculation due to monitor outages on day $d$, and the exact count is reported per fold).
+We compare Model 1 (Elastic Net), Model 2 (Gradient Boosting / XGBoost), and the Persistence Baseline (`exceed_today`) across identical cross-validation splits for all three validation designs. The persistence baseline is evaluated on the station-days in each validation fold that have a valid current-day exceedance reading ($\ge 20$ observed PM2.5 hours on day $d$; $192$ of $12,784$ training station-days are excluded from the baseline calculation due to monitor outages on day $d$, and the exact count is reported per fold).
 
 ```{r}
 #| label: sec2-7-load
@@ -819,7 +821,7 @@ comp_res <- readRDS("output/model_comparison_summary.rds")
 comp_res$scheme_comparison_summary
 ```
 
-### Per-Fold AUROC Comparison Tables Across Validation Designs (Tables 2.6a–2.6c)
+### Per-Fold AUROC Comparison Tables Across Validation Designs
 
 ```{r}
 #| label: tbl-6-model-comparison
@@ -881,7 +883,7 @@ make_comparison_gt <- function(wide_df, scheme_name, table_title, table_subtitle
 make_comparison_gt(
   comp_res$fold_comparison_wide,
   scheme_name    = "random_5fold",
-  table_title    = "Table 6.a: Out-of-Fold AUROC Comparison — Naive Stratified Random 5-Fold CV",
+  table_title    = "Out-of-Fold AUROC Comparison — Naive Stratified Random 5-Fold CV",
   table_subtitle = "Per-fold AUROC, Mean ± SD across Models 1 (Elastic Net), 2 (XGBoost), and Persistence Baseline"
 )
 
@@ -889,7 +891,7 @@ make_comparison_gt(
 make_comparison_gt(
   comp_res$fold_comparison_wide,
   scheme_name    = "blocked_gap_6fold",
-  table_title    = "Table 6.b: Out-of-Fold AUROC Comparison — Blocked Temporal 6-Fold CV (±7-Day Gap)",
+  table_title    = "Out-of-Fold AUROC Comparison — Blocked Temporal 6-Fold CV (±7-Day Gap)",
   table_subtitle = "Per-fold AUROC, Mean ± SD across Models 1 (Elastic Net), 2 (XGBoost), and Persistence Baseline"
 )
 
@@ -897,21 +899,21 @@ make_comparison_gt(
 make_comparison_gt(
   comp_res$fold_comparison_wide,
   scheme_name    = "spatiotemporal_loso_12fold",
-  table_title    = "Table 6.c: Out-of-Fold AUROC Comparison — Spatio-Temporal LOSO 12-Fold CV",
+  table_title    = "Out-of-Fold AUROC Comparison — Spatio-Temporal LOSO 12-Fold CV",
   table_subtitle = "Per-fold AUROC, Mean ± SD across Models 1 (Elastic Net), 2 (XGBoost), and Persistence Baseline"
 )
 ```
 
-Across all three cross-validation designs (Tables 6a–6c), both modeling families substantially outperformed the Persistence Baseline by 0.17 to 0.22 AUROC—exceeding the fold-to-fold standard deviation by more than fourfold in every scheme. Likewise, the 24-hour observation window consistently outperformed the 48-hour window across every model and validation specification (for example, improving Blocked Temporal AUROC from 0.8668 to 0.8744 for Elastic Net and from 0.8693 to 0.8749 for XGBoost), allowing us to rule out the noisier 48-hour feature set.
+Across all three cross-validation designs, both modeling families substantially outperformed the Persistence Baseline by 0.17 to 0.22 AUROC—exceeding the fold-to-fold standard deviation by more than fourfold in every scheme. Likewise, the 24-hour observation window consistently outperformed the 48-hour window across every model and validation specification (for example, improving Blocked Temporal AUROC from 0.8668 to 0.8744 for Elastic Net and from 0.8693 to 0.8749 for XGBoost), allowing us to rule out the noisier 48-hour feature set.
 
-Comparing Elastic Net (24h) against XGBoost (24h) across the validation ladder reveals how strongly leakage can distort model selection. Under Naive Stratified Random 5-Fold CV (Table 2.6a), XGBoost appeared to deliver a decisive +0.0294 AUROC advantage (0.9082 ± 0.0073 vs. 0.8788 ± 0.0049), outperforming Elastic Net in all five folds by exploiting adjacent-day and same-day spatial neighbors. Once temporal autocorrelation was quarantined under Blocked Temporal 6-Fold CV with a ±7-day gap (Table 6.b), that advantage vanished: the two models were virtually tied in mean AUROC (0.8749 ± 0.0298 for XGBoost vs. 0.8744 ± 0.0248 for Elastic Net, a +0.0005 gap dwarfed by fold-to-fold variability), and Elastic Net actually outperformed XGBoost in four of the six 6-month blocks (Folds 1–4, spanning 2013–2014) with lower variance. Under Spatio-Temporal LOSO 12-Fold CV (Table 2.6c), XGBoost regained a consistent +0.0131 edge across all 12 held-out stations (0.9041 ± 0.0096 vs. 0.8910 ± 0.0097), mirroring its stronger performance during the cleaner 2015–2016 period (Folds 5–6 of Table 6.b).
+Comparing Elastic Net (24h) against XGBoost (24h) across the validation ladder reveals how strongly leakage can distort model selection. Under Naive Stratified Random 5-Fold CV, XGBoost appeared to deliver a decisive +0.0294 AUROC advantage (0.9082 ± 0.0073 vs. 0.8788 ± 0.0049), outperforming Elastic Net in all five folds by exploiting adjacent-day and same-day spatial neighbors. Once temporal autocorrelation was quarantined under Blocked Temporal 6-Fold CV with a ±7-day gap (Table 6.b), that advantage vanished: the two models were virtually tied in mean AUROC (0.8749 ± 0.0298 for XGBoost vs. 0.8744 ± 0.0248 for Elastic Net, a +0.0005 gap dwarfed by fold-to-fold variability), and Elastic Net actually outperformed XGBoost in four of the six 6-month blocks (Folds 1–4, spanning 2013–2014) with lower variance. Under Spatio-Temporal LOSO 12-Fold CV (Table 2.6c), XGBoost regained a consistent +0.0131 edge across all 12 held-out stations (0.9041 ± 0.0096 vs. 0.8910 ± 0.0097), mirroring its stronger performance during the cleaner 2015–2016 period (Folds 5–6 of Table 6.b).
 
 Evaluating both leak-free designs together—multi-year temporal generalization (Scheme B) and unseen-site transfer across Beijing (Scheme C)—shows that while 24-hour XGBoost achieves the highest raw AUROC in the 2015 LOSO split, it provides no net discrimination gain over the full 2013–2015 timeline. Because a simpler, directly interpretable Elastic Net model is preferred unless a complex tree ensemble delivers a clear, reliable gain, we next conduct a paired 14-day block-bootstrap comparison on out-of-fold predictions to formally quantify whether XGBoost's differences in AUROC and Brier score are practically and statistically meaningful before locking in our final model.
 
-### Out-of-Fold ROC Curves for Each Validation Design (Figures 3.a–3.c)
+### Out-of-Fold ROC Curves for Each Validation Design
 
 ```{r}
-#| label: fig-3-roc-curves
+#| label: fig-roc-curves
 #| fig-width: 8
 #| fig-height: 6
 plot_scheme_roc <- function(roc_df, sum_df, scheme_name, fig_title) {
@@ -954,120 +956,20 @@ plot_scheme_roc <- function(roc_df, sum_df, scheme_name, fig_title) {
 
 p_roc_1 <- plot_scheme_roc(
   comp_res$roc_curves_24h, comp_res$scheme_comparison_summary,
-  "random_5fold", "Figure 2.3a: Naive Random 5-Fold CV"
+  "random_5fold", "Naive Random 5-Fold CV"
 )
 p_roc_2 <- plot_scheme_roc(
   comp_res$roc_curves_24h, comp_res$scheme_comparison_summary,
-  "blocked_gap_6fold", "Figure 2.3b: Blocked Temporal 6-Fold CV (±7d Gap)"
+  "blocked_gap_6fold", "Blocked Temporal 6-Fold CV (±7d Gap)"
 )
 
 p_roc_3 <- plot_scheme_roc(
   comp_res$roc_curves_24h, comp_res$scheme_comparison_summary,
-  "spatiotemporal_loso_12fold", "Figure 2.3d: Spatio-Temporal LOSO 12-Fold CV"
+  "spatiotemporal_loso_12fold", "Spatio-Temporal LOSO 12-Fold CV"
 )
 
 gridExtra::grid.arrange(p_roc_1, p_roc_2, p_roc_3, ncol = 3)
 ```
-
-### Paired Block-Bootstrap Comparison: XGBoost (24h) vs. Elastic Net (24h)
-
-To test whether the observed differences between XGBoost (Model B) and Elastic Net (Model A) exceed sampling variation, we apply a **paired 14-day block bootstrap** ($B = 2,000$ resamples) to the pooled out-of-fold predictions for each validation scheme. Resampling contiguous 14-day date blocks keeps all 12 monitoring stations on each day and multi-day weather regimes together, accounting for both spatial correlation across Beijing and temporal autocorrelation. Because the fitted fold models remain fixed during resampling, these 95% percentile intervals reflect sampling variation across evaluation periods rather than model-training variation.
-
-```{r}
-#| label: tbl-paired-bootstrap
-#| message: false
-source("scripts/paired_bootstrap.R")
-boot_res <- readRDS("output/paired_bootstrap_results.rds")
-
-scheme_labels <- c(
-  random_5fold               = "1. Naive Random CV (5-fold)",
-  blocked_gap_6fold          = "2. Blocked Temporal CV (±7d Gap, 6-fold)",
-  temporal_year_3fold        = "3. Leave-One-Year-Out Temporal CV (3-fold)",
-  spatiotemporal_loso_12fold = "3. Spatio-Temporal LOSO CV (12-fold)"
-)
-
-boot_res$summary |>
-  filter(metric %in% c("AUROC", "Brier Score")) |>
-  mutate(
-    Scheme            = factor(scheme_labels[scheme], levels = unname(scheme_labels)),
-    `Elastic Net (95% CI)` = sprintf("%.4f (%.4f, %.4f)", enet_est, enet_lo, enet_hi),
-    `XGBoost (95% CI)`     = sprintf("%.4f (%.4f, %.4f)", xgb_est,  xgb_lo,  xgb_hi),
-    `XGB − ENet (95% CI)`  = sprintf("%+.4f (%+.4f, %+.4f)", diff_est, diff_lo, diff_hi),
-    `Corr (A, B)`          = sprintf("%.2f", corr_ab),
-    `XGB Wins (%)`         = sprintf("%.1f%%", pct_xgb_wins)
-  ) |>
-    filter(scheme != "temporal_year_3fold") %>% 
-  arrange(metric, Scheme) |>
-  select(
-    Metric = metric, Scheme, `14d Blocks` = n_blocks,
-    `Elastic Net (95% CI)`, `XGBoost (95% CI)`, `XGB − ENet (95% CI)`,
-    `Corr (A, B)`, `XGB Wins (%)`
-  ) |>
-  gt(groupname_col = "Metric") |>
-  tab_header(
-    title    = md("**Table 7: Paired 14-Day Block-Bootstrap Comparison (XGBoost 24h − Elastic Net 24h)**"),
-    subtitle = "B = 2,000 paired block resamples on pooled out-of-fold predictions. Positive ΔAUROC and negative ΔBrier favor XGBoost."
-  ) |>
-  cols_align(align = "left",  columns = Scheme) |>
-  cols_align(align = "right", columns = c(`14d Blocks`, `Elastic Net (95% CI)`,
-                                          `XGBoost (95% CI)`, `XGB − ENet (95% CI)`,
-                                          `Corr (A, B)`, `XGB Wins (%)`)) |>
-  opt_row_striping()
-```
-
-```{r}
-#| label: fig-paired-bootstrap-hist
-#| fig-width: 10
-#| fig-height: 6.5
-# Bootstrap distribution of AUC(XGBoost) - AUC(Elastic Net) across all 4 schemes
-auc_sum <- boot_res$summary |>
-  filter(metric == "AUROC") |>
-  mutate(Scheme = factor(scheme_labels[scheme], levels = unname(scheme_labels))) %>% 
-      filter(scheme != "temporal_year_3fold")
-
-boot_res$draws |>
-  mutate(Scheme = factor(scheme_labels[scheme], levels = unname(scheme_labels))) |>
-      filter(scheme != "temporal_year_3fold") %>% 
-  ggplot(aes(x = d_auc)) +
-  geom_histogram(bins = 40, fill = "grey75", color = "white") +
-  geom_vline(xintercept = 0, linetype = "dashed", color = "black", linewidth = 0.7) +
-  geom_vline(data = auc_sum, aes(xintercept = diff_est), color = "black", linewidth = 0.9) +
-  geom_vline(data = auc_sum, aes(xintercept = diff_lo),  color = "#B2182B", linewidth = 0.8) +
-  geom_vline(data = auc_sum, aes(xintercept = diff_hi),  color = "#B2182B", linewidth = 0.8) +
-  facet_wrap(~ Scheme, scales = "free_y", ncol = 2) +
-  labs(
-    title    = "Figure 4: Paired Block-Bootstrap Distribution of ΔAUROC (XGBoost − Elastic Net)",
-    subtitle = "Solid black: observed difference | Red lines: 95% percentile CI | Dashed line: 0 (no difference)",
-    x        = "AUROC(XGBoost 24h) − AUROC(Elastic Net 24h) in 14-day block resample",
-    y        = "Number of resamples (out of 2,000)"
-  ) +
-  theme_minimal(base_size = 11) +
-  theme(panel.grid.minor = element_blank())
-```
-
-```{r}
-#| label: fig-paired-bootstrap-scatter
-#| fig-width: 6.5
-#| fig-height: 5.5
-# Paired scatter plot for primary temporal scheme
-blk_sum   <- boot_res$summary |> filter(scheme == "spatiotemporal_loso_12fold", metric == "AUROC")
-blk_draws <- boot_res$draws   |> filter(scheme == "spatiotemporal_loso_12fold")
-
-ggplot(blk_draws, aes(x = auc_enet, y = auc_xgb)) +
-  geom_point(alpha = 0.25, size = 1.3, color = "grey20") +
-  geom_abline(slope = 1, intercept = 0, color = "#B2182B", linewidth = 0.9) +
-  coord_equal() +
-  labs(
-    title    = "Figure 5: Paired Resample AUROCs (Spatio-Temporal LOSO CV (12-fold))",
-    subtitle = sprintf("Correlation r = %.2f | XGBoost exceeds Elastic Net in %.1f%% of 14-day block resamples",
-                       blk_sum$corr_ab, blk_sum$pct_xgb_wins),
-    x        = "Elastic Net (24h) AUROC in resample",
-    y        = "XGBoost (24h) AUROC in resample"
-  ) +
-  theme_minimal(base_size = 11)
-```
-
-Over the full 3-year timeline (Blocked Temporal CV), XGBoost fails to demonstrate a statistically reliable AUROC gain (-0.0022 to +0.0112) and offers only a 0.0046 Brier improvement. As a result, out final model will be the elastic net over 24 hours.
 
 ### Final Model Save
 
@@ -1086,7 +988,6 @@ oof_final <- oof_combined |>
 
 write_csv(oof_final, file.path("output", "oof_predictions.csv"))
 ```
-
 
 ## Model Evaluation - AT
 
@@ -1113,7 +1014,6 @@ at_read <- function(filename) {
 
 On the held-out temporal test set (March 2016–February 2017; n = 4,251 station-days), the final 24-hour Elastic Net model demonstrated strong discrimination (AUROC = 0.868; 95% CI: 0.843–0.892) and good overall probabilistic performance (Brier score = 0.145; 95% CI: 0.131–0.159). Calibration was generally good, with a calibration intercept of −0.026 (95% CI: −0.311–0.230) and a calibration slope of 1.012 (95% CI: 0.852–1.217), although modest deviations were observed across risk deciles. Among observations with available persistence predictions (n = 4,170), the final model substantially outperformed persistence in both AUROC (Δ = 0.195; 95% CI: 0.162–0.231) and Brier score (Δ = −0.166; 95% CI: −0.194 to −0.139). Confidence intervals were estimated using 2,000 bootstrap replicates generated by resampling non-overlapping 14-day temporal blocks with replacement, retaining all available monitoring stations within each sampled block.
 
-
 ```{r}
 #| label: tbl-at-held-out
 #| tbl-cap: "Held-out test performance with 95% percentile temporal block-bootstrap confidence intervals."
@@ -1126,9 +1026,7 @@ at_read("final_test_performance.csv") |>
   gt::fmt_number(columns = Estimate, decimals = 3)
 ```
 
-
 ![ROC curves for the final model and persistence on the common test subset.](output/final_test_roc.png){#fig-at-final-test-roc width="75%"}
-
 
 ![Observed versus predicted exceedance probabilities by risk decile.](output/final_test_calibration.png){#fig-at-final-test-calibration width="75%"}
 
@@ -1139,7 +1037,6 @@ To assess the extent to which different cross-validation strategies estimated fu
 Although spatio-temporal LOSO cross-validation yielded the highest AUROC (0.890) and lowest Brier score (0.132), it exhibited the largest deviations from ideal calibration. Specifically, the mean predicted event probability was 40.4%, compared with an observed event prevalence of 34.2%. The calibration intercept of −0.406 indicated systematic overprediction, while the calibration slope of 1.222 suggested that predicted probabilities were insufficiently extreme. These findings highlight the importance of evaluating both discrimination and calibration when assessing predictive performance, as strong discrimination does not necessarily imply accurate probability estimates.
 
 Overall, blocked temporal cross-validation provided the most representative estimate of future predictive performance at existing monitoring stations among the three strategies evaluated. These findings support the use of validation strategies that account for temporal dependence when developing environmental prediction models. However, the observed differences cannot be attributed exclusively to temporal leakage, as the validation strategies differ in training sample sizes, validation periods, and underlying prediction tasks. In particular, spatio-temporal LOSO cross-validation assesses generalizability to previously unseen monitoring stations, whereas the held-out temporal test set assesses future performance at existing stations. Furthermore, the observed optimism estimates are based on a single held-out year and should not be interpreted as formal estimates of cross-validation bias.
-
 
 ```{r}
 #| label: tbl-at-validation
@@ -1157,16 +1054,13 @@ at_read("validation_performance_comparison.csv") |>
   gt::fmt_number(columns = 3:7, decimals = 3)
 ```
 
-
 ![Predictive performance across validation strategies.](output/validation_performance_comparison.png){#fig-at-validation-performance-comparison width="100%"}
-
 
 ![Observed optimism relative to held-out performance.](output/cv_optimism_comparison.png){#fig-at-cv-optimism-comparison width="100%"}
 
 ### Geographic and Seasonal Heterogeneity
 
 To assess geographic heterogeneity in predictive performance, we evaluated discrimination, overall probabilistic performance, and calibration separately across the 12 monitoring stations in the held-out test set. Station-specific AUROCs ranged from 0.849 to 0.891, with a mean of 0.869 and a standard deviation of 0.014, indicating relatively consistent discrimination across monitoring locations. Brier scores ranged from 0.133 to 0.158. Although Changping exhibited the highest AUROC (0.891), it also demonstrated the largest absolute difference between mean predicted risk and observed exceedance prevalence, underpredicting risk by 4.57 percentage points. Conversely, Shunyi exhibited the largest mean overprediction of 3.22 percentage points. These findings suggest that strong discrimination across monitoring stations does not necessarily imply consistent calibration.
-
 
 ```{r}
 #| label: tbl-at-station
@@ -1186,7 +1080,6 @@ at_read("station_performance.csv") |>
 
 Predictive performance also varied across seasons, with AUROCs ranging from 0.839 in spring to 0.896 in autumn. Despite exhibiting the strongest discrimination, autumn demonstrated the largest absolute mean prediction bias, with an observed exceedance prevalence of 44.0% compared with a mean predicted probability of 37.3%. This underprediction of 6.69 percentage points was consistent with the positive calibration intercept of 0.449. In contrast, the model overpredicted exceedance risk during spring, summer, and winter. Seasonal calibration slopes ranged from 0.808 in winter to 1.38 in summer, suggesting that the degree of extremity of predicted probabilities also varied across seasons. These results demonstrate that near-ideal aggregate calibration can conceal meaningful seasonal miscalibration.
 
-
 ```{r}
 #| label: tbl-at-season
 #| tbl-cap: "Held-out predictive performance by season."
@@ -1205,7 +1098,6 @@ at_read("season_performance.csv") |>
 
 To investigate potential explanations for seasonal miscalibration, we compared season-specific exceedance prevalence between the training and held-out test periods. Exceedance prevalence decreased by 8.84 and 5.21 percentage points during spring and summer, respectively, while increasing by 3.97 and 2.05 percentage points during autumn and winter. The direction of model miscalibration was consistent with these prevalence changes in three of the four seasons: the model overpredicted risk during spring and summer, when exceedance prevalence declined, and underpredicted risk during autumn, when exceedance prevalence increased. Winter represented an exception to this pattern. These findings suggest that temporal changes in the outcome distribution may contribute to seasonal miscalibration, although prevalence drift alone cannot fully explain the observed differences.
 
-
 ![Seasonal training and test prevalence compared with mean held-out predicted risk.](output/seasonal_prevalence_drift.png){#fig-at-seasonal-prevalence-drift width="100%"}
 
 Descriptive comparisons indicated greater seasonal than geographic variability in AUROC, calibration intercept, calibration slope, and mean prediction bias, whereas geographic variability was greater for Brier score and log loss. In particular, the standard deviation of mean prediction bias across seasons was approximately twice that across monitoring stations (4.69 versus 2.31 percentage points). These findings highlight the importance of evaluating predictive performance across both geographic and temporal subgroups rather than relying exclusively on aggregate performance metrics. However, subgroup comparisons were exploratory, and differences in sample sizes, event prevalence, and the number of subgroups limit direct comparisons of heterogeneity. Furthermore, the observed prevalence changes establish marginal outcome distribution drift but do not necessarily establish changes in the conditional relationship between predictors and outcomes.
@@ -1213,7 +1105,6 @@ Descriptive comparisons indicated greater seasonal than geographic variability i
 ### Confident Misclassification Analysis
 
 **Frequency and reliability of confident predictions.** To further characterize model performance, we conducted an exploratory analysis of confident misclassifications, defining confident predictions as those with predicted exceedance probabilities of at most 0.10 or at least 0.90. Of the 4,251 held-out observations, 1,334 (31.4%) received confident predictions, of which 55 (4.12%) were incorrect. These included 29 confident false positives and 26 confident false negatives, collectively representing 1.29% of all held-out observations. The error rate among high-risk predictions was approximately three times that among low-risk predictions (7.97% versus 2.68%). Consistent with the calibration analysis, the model overestimated exceedance probabilities in both groups, with mean predicted and observed exceedance probabilities of 96.3% and 92.0% in the high-risk group and 5.12% and 2.68% in the low-risk group, respectively.
-
 
 ```{r}
 #| label: tbl-at-confidence
@@ -1238,11 +1129,9 @@ at_read("confidence_summary.csv") |>
 
 **Temporal clustering.** The 55 confident misclassifications occurred across only 19 distinct target dates, with 46 errors (83.6%) occurring on dates with confident misclassifications at multiple monitoring stations. Furthermore, the four dates with the greatest number of confident misclassifications accounted for 50.9% of all confident errors. On every date with multiple confident errors, the errors were exclusively false positives or exclusively false negatives. This clustering is consistent with shared regional pollution dynamics affecting multiple monitoring stations simultaneously and provides further justification for evaluation methods that account for spatiotemporal dependence, including our calendar-based block bootstrap.
 
-
 ![Confident false positives and false negatives by target date.](output/temporal_confident_errors.png){#fig-at-temporal-confident-errors width="100%"}
 
 **Pollution transitions and error characteristics.** Confident misclassifications were predominantly associated with changes in pollution exceedance status between consecutive days. Among the 4,170 observations with known previous-day exceedance status, 47 of the 55 confident errors (85.5%) occurred during transitions between exceedance and non-exceedance conditions. Conditional confident error rates were substantially higher during changing pollution conditions than during persistent conditions (22.49% versus 0.73%). Confident false positives were particularly associated with abrupt declines in pollution concentrations, with 28 of 29 (96.6%) following a transition from exceedance to non-exceedance and a median daily PM2.5 change of −303 µg/m³. In contrast, confident false negatives frequently involved relatively modest threshold exceedances, with 20 of 26 (76.9%) occurring when target-day PM2.5 concentrations were within 15 µg/m³ of the exceedance threshold.
-
 
 ![Conditional confident error rates by previous-day and target-day exceedance status.](output/pollution_transition_errors.png){#fig-at-pollution-transition-errors width="100%"}
 
@@ -1260,14 +1149,1118 @@ Third, missing measurements and the exclusion of station-days with insufficient 
 
 ## Supplementary Evaluation Figures - AT
 
-
 ![Discrimination, Brier score and calibration by monitoring station.](output/station_performance.png){#fig-at-station-performance width="100%"}
-
 
 ![Discrimination, Brier score and calibration by season.](output/season_performance.png){#fig-at-season-performance width="100%"}
 
-
 ![Conditional confident error rates by season.](output/seasonal_confident_errors.png){#fig-at-seasonal-confident-errors width="100%"}
 
-
 ![Previous-day and target-day PM2.5 concentrations by confident prediction outcome.](output/confident_prediction_pollution_transitions.png){#fig-at-confident-prediction-pollution-transitions width="100%"}
+
+### Additional Report Specific Tables for Reproduceability
+
+#### Table 3: Internal Cross-Validation Performance Summary (Fold Mean ± SD)
+
+```{r}
+#| label: tbl-2-internal-cv-summary
+#| message: false
+# Load saved development results if not already in environment
+if (!exists("enet_res")) enet_res <- readRDS("data/processed/model1_enet_results.rds")
+if (!exists("xgb_res"))  xgb_res  <- readRDS("data/processed/model3_xgb_results.rds")
+if (!exists("comp_res")) comp_res <- readRDS("output/model_comparison_summary.rds")
+
+# Precision toggle (set d <- 4 to display 4 decimal places)
+d <- 3
+
+fmt_msd <- function(m, s, signed = FALSE, digits = d) {
+  sf <- if (signed) "+" else ""
+  sprintf(paste0("%", sf, ".", digits, "f \u00B1 %.", digits, "f"), m, s)
+}
+
+# Compute paired per-fold differences (XGBoost 24h - Elastic Net 24h) for all 3 metrics
+paired_fold_diffs <- comp_res$fold_comparison_long |>
+  filter(window == "24h") |>
+  group_by(scheme) |>
+  summarise(
+    d_auroc_mean   = mean(auroc_xgb - auroc_enet),
+    d_auroc_sd     = sd(auroc_xgb - auroc_enet),
+    d_logloss_mean = mean(logloss_xgb - logloss_enet),
+    d_logloss_sd   = sd(logloss_xgb - logloss_enet),
+    d_brier_mean   = mean(brier_xgb - brier_enet),
+    d_brier_sd     = sd(brier_xgb - brier_enet),
+    .groups        = "drop"
+  )
+
+scheme_meta <- tibble(
+  scheme = c("random_5fold", "blocked_gap_6fold", "spatiotemporal_loso_12fold"),
+  banner = c(
+    "Scheme 1: Naive Stratified Random 5-Fold CV (Leaking Benchmark)",
+    "Scheme 2: Blocked Temporal 6-Fold CV (\u00B17-Day Buffer Gap)",
+    "Scheme 3: Spatio-Temporal Leave-One-Site-Out 12-Fold CV (2015 Holdout)"
+  )
+)
+
+# Build the banner + 6 data rows for each CV scheme
+build_scheme_block <- function(sc, banner_lbl) {
+  e24 <- enet_res$scheme_summary |> filter(scheme == sc, window == "24h")
+  x24 <- xgb_res$scheme_summary  |> filter(scheme == sc, window == "24h")
+  e48 <- enet_res$scheme_summary |> filter(scheme == sc, window == "48h")
+  x48 <- xgb_res$scheme_summary  |> filter(scheme == sc, window == "48h")
+  cs  <- comp_res$scheme_comparison_summary |> filter(scheme == sc)
+  pd  <- paired_fold_diffs |> filter(scheme == sc)
+
+  tibble(
+    row_type = c("banner", "final", "model", "model", "model", "baseline", "diff"),
+    Model    = c(
+      banner_lbl,
+      "Elastic Net (24 h)*",
+      "XGBoost (24 h)",
+      "Elastic Net (48 h)",
+      "XGBoost (48 h)",
+      "Persistence Baseline\u2020",
+      "Paired \u0394 (XGBoost \u2212 Elastic Net, 24 h)\u2021"
+    ),
+    AUROC = c(
+      "",
+      fmt_msd(e24$auroc_mean, e24$auroc_sd),
+      fmt_msd(x24$auroc_mean, x24$auroc_sd),
+      fmt_msd(e48$auroc_mean, e48$auroc_sd),
+      fmt_msd(x48$auroc_mean, x48$auroc_sd),
+      fmt_msd(cs$persist_mean, cs$persist_sd),
+      fmt_msd(pd$d_auroc_mean, pd$d_auroc_sd, signed = TRUE)
+    ),
+    LogLoss = c(
+      "",
+      fmt_msd(e24$logloss_mean, e24$logloss_sd),
+      fmt_msd(x24$logloss_mean, x24$logloss_sd),
+      fmt_msd(e48$logloss_mean, e48$logloss_sd),
+      fmt_msd(x48$logloss_mean, x48$logloss_sd),
+      "\u2014",
+      fmt_msd(pd$d_logloss_mean, pd$d_logloss_sd, signed = TRUE)
+    ),
+    Brier = c(
+      "",
+      fmt_msd(e24$brier_mean, e24$brier_sd),
+      fmt_msd(x24$brier_mean, x24$brier_sd),
+      fmt_msd(e48$brier_mean, e48$brier_sd),
+      fmt_msd(x48$brier_mean, x48$brier_sd),
+      "\u2014",
+      fmt_msd(pd$d_brier_mean, pd$d_brier_sd, signed = TRUE)
+    )
+  )
+}
+
+tbl2_raw <- map2_dfr(scheme_meta$scheme, scheme_meta$banner, build_scheme_block)
+
+# Row indices for styling
+banner_rows <- which(tbl2_raw$row_type == "banner")
+final_rows  <- which(tbl2_raw$row_type == "final")
+diff_rows   <- which(tbl2_raw$row_type == "diff")
+body_rows   <- setdiff(seq_len(nrow(tbl2_raw)), banner_rows)
+
+# Pull exact persistence exclusion counts for the footnote
+excl_counts <- comp_res$scheme_comparison_summary |>
+  filter(scheme %in% scheme_meta$scheme) |>
+  select(scheme, total_persist_excl) |>
+  deframe()
+
+# Academic booktabs borders
+bdr_thick <- fp_border(color = "#00539B", width = 1.5)
+bdr_med   <- fp_border(color = "#1F2937", width = 0.8)
+bdr_thin  <- fp_border(color = "#CBD5E1", width = 0.5)
+
+tbl2_ft <- tbl2_raw |>
+  select(-row_type) |>
+  flextable() |>
+  # Spanner + column headers
+  set_header_labels(
+    Model   = "Model Specification",
+    AUROC   = "AUROC",
+    LogLoss = "Log Loss",
+    Brier   = "Brier Score"
+  ) |>
+  add_header_row(
+    values    = c("", "Out-of-Fold Performance (Mean \u00B1 SD)"),
+    colwidths = c(1, 3)
+  ) |>
+  # Merge each scheme banner across all 4 columns
+  (\(ft) {
+    for (r in banner_rows) ft <- merge_at(ft, i = r, j = 1:4)
+    ft
+  })() |>
+  # Typography & alignment
+  font(fontname = "Georgia", part = "all") |>
+  fontsize(size = 9.5, part = "body") |>
+  fontsize(size = 9.5, part = "header") |>
+  fontsize(size = 8.0, part = "footer") |>
+  color(color = "#1F2937", part = "all") |>
+  align(j = 1, align = "left", part = "all") |>
+  align(j = 2:4, align = "right", part = "body") |>
+  align(j = 2:4, align = "center", part = "header") |>
+  align(i = banner_rows, j = 1, align = "left", part = "body") |>
+  # Header emphasis
+  bold(part = "header") |>
+  color(color = "#00539B", i = 1, part = "header") |>
+  # Group banners & row emphasis
+  bold(i = banner_rows, part = "body") |>
+  color(color = "#00539B", i = banner_rows, part = "body") |>
+  bg(i = banner_rows, bg = "#F1F5F9", part = "body") |>
+  bold(i = final_rows, j = 1, part = "body") |>
+  italic(i = diff_rows, part = "body") |>
+  bg(i = diff_rows, bg = "#FAFBFD", part = "body") |>
+  # Spacing & indentation
+  padding(i = body_rows, j = 1, padding.left = 12, part = "body") |>
+  padding(padding.top = 3.5, padding.bottom = 3.5, padding.left = 4, padding.right = 4, part = "all") |>
+  # Booktabs rules
+  border_remove() |>
+  hline_top(border = bdr_thick, part = "header") |>
+  hline(i = 1, j = 2:4, border = bdr_thin, part = "header") |>
+  hline_bottom(border = bdr_med, part = "header") |>
+  hline(i = diff_rows[-length(diff_rows)], border = bdr_thin, part = "body") |>
+  hline_bottom(border = bdr_thick, part = "body") |>
+  # Exact widths summing to 6.50 in (US Letter portrait, 1-in margins)
+  width(j = 1, width = 2.60) |>
+  width(j = 2, width = 1.30) |>
+  width(j = 3, width = 1.30) |>
+  width(j = 4, width = 1.30) |>
+  set_table_properties(layout = "fixed") |>
+  # Caption & footnotes
+  set_caption(
+    caption = "Table 2. Internal cross-validation performance (fold-level Mean \u00B1 SD) of candidate models predicting next-day PM2.5 exceedance (>75 \u00B5g/m\u00B3) across the 2013\u20132015 development cohort (n = 12,784 station-days)."
+  ) |>
+  add_footer_lines(values = c(
+    "Abbreviations: AUROC, area under the receiver operating characteristic curve; CV, cross-validation; LOSO, leave-one-site-out; SD, standard deviation.",
+    sprintf(
+      "\u2020Persistence baseline predicts next-day exceedance directly from same-day exceedance (binary classifier; probabilistic log loss and Brier score not applicable). Excludes station-days missing same-day persistence (%d in Naive Random CV, %d in Blocked Temporal CV, and %d in Spatio-Temporal LOSO CV).",
+      excl_counts[["random_5fold"]],
+      excl_counts[["blocked_gap_6fold"]],
+      excl_counts[["spatiotemporal_loso_12fold"]]
+    ),
+    "\u2021Paired fold-level difference calculated as XGBoost (24 h) minus Elastic Net (24 h) across identical outer folds (positive \u0394AUROC and negative \u0394Log Loss and \u0394Brier favor XGBoost)."
+  )) |>
+  italic(part = "footer")
+
+# Display inline in Quarto
+tbl2_ft
+
+# Export directly to Word
+dir.create("output", showWarnings = FALSE, recursive = TRUE)
+save_as_docx(
+  tbl2_ft,
+  path = "output/Table2_Internal_CV_Performance.docx",
+  pr_section = prop_section(
+    page_size = page_size(orient = "portrait", width = 8.5, height = 11),
+    page_margins = page_mar(top = 1, bottom = 1, left = 1, right = 1)
+  )
+)
+```
+
+### Table 4: Final Model Specification & Predictor Selection Stability
+
+```{r}
+#| label: tbl-3-final-model-spec
+#| message: false
+# Load saved development results if not already in environment
+if (!exists("enet_res")) enet_res <- readRDS("data/processed/model1_enet_results.rds")
+if (!exists("xgb_res"))  xgb_res  <- readRDS("data/processed/model3_xgb_results.rds")
+
+# Complete readable label map for all 40 terms in the 24 h design matrix
+term_labels <- c(
+  PM25_last        = "PM2.5, 23:00 reading",
+  PM25_mean_24h    = "PM2.5, 24 h mean",
+  PM25_max_24h     = "PM2.5, 24 h peak",
+  PM10_mean_24h    = "PM10, 24 h mean",
+  PM10_max_24h     = "PM10, 24 h peak",
+  SO2_mean_24h     = "SO2, 24 h mean",
+  SO2_max_24h      = "SO2, 24 h peak",
+  NO2_mean_24h     = "NO2, 24 h mean",
+  NO2_max_24h      = "NO2, 24 h peak",
+  CO_mean_24h      = "CO, 24 h mean",
+  CO_max_24h       = "CO, 24 h peak",
+  O3_mean_24h      = "O3, 24 h mean",
+  O3_max_24h       = "O3, 24 h peak",
+  TEMP_mean_24h    = "Temperature, 24 h mean",
+  TEMP_min_24h     = "Temperature, 24 h min",
+  TEMP_max_24h     = "Temperature, 24 h peak",
+  PRES_mean_24h    = "Air pressure, 24 h mean",
+  PRES_min_24h     = "Air pressure, 24 h min",
+  PRES_max_24h     = "Air pressure, 24 h peak",
+  DEWP_mean_24h    = "Dew point, 24 h mean",
+  DEWP_min_24h     = "Dew point, 24 h min",
+  DEWP_max_24h     = "Dew point, 24 h peak",
+  WSPM_mean_24h    = "Wind speed, 24 h mean",
+  WSPM_min_24h     = "Wind speed, 24 h min",
+  WSPM_max_24h     = "Wind speed, 24 h peak",
+  RAIN_total_24h   = "Rainfall, 24 h total",
+  wind_u_mean_24h  = "Wind u-component (westerly +), 24 h mean",
+  wind_v_mean_24h  = "Wind v-component (southerly +), 24 h mean",
+  n_obs_pm25_24h   = "Observed PM2.5 hours, 24 h count",
+  n_outage_24h     = "Monitor outage hours, 24 h count",
+  month            = "Calendar month (1\u201312)\u2020",
+  seasonsummer     = "Season: Summer (vs. Spring)\u2020",
+  seasonautumn     = "Season: Autumn (vs. Spring)\u2020",
+  seasonwinter     = "Season: Winter (vs. Spring)\u2020",
+  dowTue           = "Day of week: Tuesday (vs. Mon)\u2020",
+  dowWed           = "Day of week: Wednesday (vs. Mon)\u2020",
+  dowThu           = "Day of week: Thursday (vs. Mon)\u2020",
+  dowFri           = "Day of week: Friday (vs. Mon)\u2020",
+  dowSat           = "Day of week: Saturday (vs. Mon)\u2020",
+  dowSun           = "Day of week: Sunday (vs. Mon)\u2020"
+)
+
+# 1. Extract refit intercept & tuned hyperparameters
+enet_fit   <- enet_res$refit_24h$tuned$cv_fit
+enet_int   <- as.numeric(as.matrix(coef(enet_fit, s = "lambda.min"))["(Intercept)", 1])
+enet_alpha <- enet_res$refit_24h$tuned$alpha
+enet_lmin  <- enet_res$refit_24h$tuned$lambda_min
+enet_l1se  <- enet_res$refit_24h$tuned$lambda_1se
+xgb_depth  <- xgb_res$refit_24h$tuned$best_depth
+xgb_rounds <- xgb_res$refit_24h$tuned$best_nrounds
+
+# 2. Compute exact selection percentages out of total outer folds per scheme
+fold_denoms <- c(
+  random_5fold               = 5L,
+  blocked_gap_6fold          = 6L,
+  spatiotemporal_loso_12fold = 12L
+)
+
+sel_pct <- enet_res$fold_coefs |>
+  filter(window == "24h", rule == "lambda.min", scheme %in% names(fold_denoms)) |>
+  group_by(term, scheme) |>
+  summarise(pct = 100 * sum(kept) / fold_denoms[first(scheme)], .groups = "drop") |>
+  pivot_wider(names_from = scheme, values_from = pct, values_fill = 0)
+
+# 3. Join XGBoost relative Gain (%) from the full 24 h refit
+xgb_gain <- xgb_res$refit_24h$importance |>
+  transmute(term = Feature, xgb_gain_pct = 100 * Gain)
+
+# 4. Assemble full predictor table
+full_spec <- enet_res$table_2_3_24h |>
+  select(term, beta, std_or, kept, fold_beta_min, fold_beta_max) |>
+  left_join(sel_pct,  by = "term") |>
+  left_join(xgb_gain, by = "term") |>
+  mutate(
+    xgb_gain_pct = replace_na(xgb_gain_pct, 0),
+    label        = coalesce(unname(term_labels[term]), term),
+    is_core      = kept & random_5fold == 100 & blocked_gap_6fold == 100 &
+                   spatiotemporal_loso_12fold == 100
+  )
+
+n_total   <- nrow(full_spec)
+n_kept    <- sum(full_spec$kept)
+n_dropped <- n_total - n_kept
+n_core    <- sum(full_spec$is_core)
+
+# Reusable builder: include_dropped = FALSE for Main-Text Table 3;
+make_table3_ft <- function(include_dropped = FALSE) {
+  fmt_gain <- function(x) {
+    case_when(
+      is.na(x)          ~ "\u2014",
+      x == 0            ~ "0.0%",
+      x > 0 & x < 0.05  ~ "<0.1%",
+      TRUE              ~ sprintf("%.1f%%", x)
+    )
+  }
+
+  fmt_rows <- function(df, rtype) {
+    df |>
+      arrange(desc(abs(beta))) |>
+      transmute(
+        row_type      = rtype,
+        Predictor     = label,
+        Std_Beta      = sprintf("%+.3f", beta),
+        Std_OR        = sprintf("%.2f", std_or),
+        Blocked_Range = sprintf("[%+.2f, %+.2f]", fold_beta_min, fold_beta_max),
+        Sel_Random    = sprintf("%.0f%%", random_5fold),
+        Sel_Blocked   = sprintf("%.0f%%", blocked_gap_6fold),
+        Sel_LOSO      = sprintf("%.0f%%", spatiotemporal_loso_12fold),
+        XGB_Gain      = fmt_gain(xgb_gain_pct)
+      )
+  }
+
+  banner_row <- function(txt) {
+    tibble(
+      row_type = "banner", Predictor = txt,
+      Std_Beta = "", Std_OR = "", Blocked_Range = "",
+      Sel_Random = "", Sel_Blocked = "", Sel_LOSO = "", XGB_Gain = ""
+    )
+  }
+
+  intercept_row <- tibble(
+    row_type      = "intercept",
+    Predictor     = "Model Intercept (log-odds)",
+    Std_Beta      = sprintf("%+.3f", enet_int),
+    Std_OR        = "\u2014",
+    Blocked_Range = "\u2014",
+    Sel_Random    = "\u2014",
+    Sel_Blocked   = "\u2014",
+    Sel_LOSO      = "\u2014",
+    XGB_Gain      = "\u2014"
+  )
+
+  core_df <- full_spec |> filter(is_core)
+  sec_df  <- full_spec |> filter(kept & !is_core)
+  drop_df <- full_spec |> filter(!kept)
+
+  tbl_rows <- bind_rows(
+    intercept_row,
+    banner_row(sprintf("Core Predictors (100%% Selected Across All CV Schemes; n = %d)", n_core)),
+    fmt_rows(core_df, "core"),
+    banner_row(sprintf("Secondary Retained Predictors (Selected in Final Refit; n = %d)", nrow(sec_df))),
+    fmt_rows(sec_df, "secondary")
+  )
+
+  if (include_dropped) {
+    tbl_rows <- bind_rows(
+      tbl_rows,
+      banner_row(sprintf("Shrunk to Zero in Final Refit (Dropped; n = %d)", n_dropped)),
+      fmt_rows(drop_df, "dropped")
+    )
+  } else {
+    dropped_gain <- sum(drop_df$xgb_gain_pct)
+    tbl_rows <- bind_rows(
+      tbl_rows,
+      tibble(
+        row_type      = "dropped_summary",
+        Predictor     = sprintf("Shrunk to zero in final refit (%d terms dropped", n_dropped),
+        Std_Beta      = "0.000",
+        Std_OR        = "1.00",
+        Blocked_Range = "\u2014",
+        Sel_Random    = "\u2014",
+        Sel_Blocked   = "\u2014",
+        Sel_LOSO      = "\u2014",
+        XGB_Gain      = fmt_gain(dropped_gain)
+      )
+    )
+  }
+
+  banner_idx  <- which(tbl_rows$row_type == "banner")
+  int_idx     <- which(tbl_rows$row_type == "intercept")
+  core_idx    <- which(tbl_rows$row_type == "core")
+  summary_idx <- which(tbl_rows$row_type == "dropped_summary")
+  indent_idx  <- which(tbl_rows$row_type %in% c("core", "secondary", "dropped"))
+
+  bdr_thick <- fp_border(color = "#00539B", width = 1.5)
+  bdr_med   <- fp_border(color = "#1F2937", width = 0.8)
+  bdr_thin  <- fp_border(color = "#CBD5E1", width = 0.5)
+
+  cap_txt <- if (include_dropped) {
+    sprintf("Table S3. Complete 40-term specification of the final 24-hour Elastic Net model refit on the 2013\u20132015 development cohort (n = 12,784 station-days; %d retained, %d shrunk to zero).", n_kept, n_dropped)
+  } else {
+    sprintf("Table 3. Final 24-hour Elastic Net model specification (%d of %d terms retained), cross-validation selection stability, and comparator XGBoost feature gain on the 2013\u20132015 development cohort (n = 12,784 station-days).", n_kept, n_total)
+  }
+
+  ft <- tbl_rows |>
+    select(-row_type) |>
+    flextable() |>
+    set_header_labels(
+      Predictor     = "Predictor Term",
+      Std_Beta      = "Std. \u03B2",
+      Std_OR        = "Std. OR",
+      Blocked_Range = "Blocked CV \u03B2\n[Min, Max]",
+      Sel_Random    = "Random\n(5-fold)",
+      Sel_Blocked   = "Blocked\n(6-fold)",
+      Sel_LOSO      = "LOSO\n(12-fold)",
+      XGB_Gain      = "XGBoost\nGain (%)\u2021"
+    ) |>
+    add_header_row(
+      values    = c("", "Final Elastic Net Refit*", "CV Selection Frequency", "Comparator"),
+      colwidths = c(1, 3, 3, 1)
+    ) |>
+    (\(x) {
+      for (r in banner_idx) x <- merge_at(x, i = r, j = 1:8)
+      x
+    })() |>
+    # Typography & alignment
+    font(fontname = "Georgia", part = "all") |>
+    fontsize(size = 8.5, part = "body") |>
+    fontsize(size = 8.5, part = "header") |>
+    fontsize(size = 7.5, part = "footer") |>
+    color(color = "#1F2937", part = "all") |>
+    align(j = 1, align = "left", part = "all") |>
+    align(j = 2:8, align = "right", part = "body") |>
+    align(j = 2:8, align = "center", part = "header") |>
+    align(i = banner_idx, j = 1, align = "left", part = "body") |>
+    # Header & row emphasis
+    bold(part = "header") |>
+    color(color = "#00539B", i = 1, part = "header") |>
+    bold(i = banner_idx, part = "body") |>
+    color(color = "#00539B", i = banner_idx, part = "body") |>
+    bg(i = banner_idx, bg = "#F1F5F9", part = "body") |>
+    bold(i = int_idx, j = 1, part = "body") |>
+    bold(i = core_idx, j = 1, part = "body") |>
+    italic(i = summary_idx, part = "body") |>
+    bg(i = summary_idx, bg = "#FAFBFD", part = "body") |>
+    # Compact spacing so Table 3 + footnotes lock onto one portrait page
+    padding(i = indent_idx, j = 1, padding.left = 8, part = "body") |>
+    padding(padding.top = 2.5, padding.bottom = 2.5, padding.left = 2.5, padding.right = 2.5, part = "all") |>
+    # Booktabs rules
+    border_remove() |>
+    hline_top(border = bdr_thick, part = "header") |>
+    hline(i = 1, j = 2:4, border = bdr_thin, part = "header") |>
+    hline(i = 1, j = 5:7, border = bdr_thin, part = "header") |>
+    hline(i = 1, j = 8,   border = bdr_thin, part = "header") |>
+    hline_bottom(border = bdr_med, part = "header") |>
+    hline(i = int_idx, border = bdr_thin, part = "body") |>
+    (\(x) if (length(summary_idx) > 0) hline(x, i = summary_idx - 1, border = bdr_thin, part = "body") else x)() |>
+    hline_bottom(border = bdr_thick, part = "body") |>
+    # Fixed widths summing to exactly 6.50 in (US Letter portrait, 1-in margins)
+    width(j = 1, width = 1.88) |>
+    width(j = 2, width = 0.56) |>
+    width(j = 3, width = 0.54) |>
+    width(j = 4, width = 1.12) |>
+    width(j = 5, width = 0.58) |>
+    width(j = 6, width = 0.60) |>
+    width(j = 7, width = 0.58) |>
+    width(j = 8, width = 0.64) |>
+    set_table_properties(layout = "fixed") |>
+    set_caption(caption = cap_txt) |>
+    add_footer_lines(values = c(
+      "Abbreviations: CV, cross-validation; LOSO, leave-one-site-out; OR, odds ratio; SD, standard deviation.",
+      sprintf(
+        "*Final 24-hour Elastic Net refit on all 12,784 development station-days via 5-fold inner temporal CV (\u03B1 = %.2f, \u03BB_min = %.4f; parsimony sensitivity \u03BB_1se = %.4f). Predictors are ordered by |\u03B2| within each tier; Blocked CV range reports minimum and maximum standardized \u03B2 across the 6 temporal blocks.",
+        enet_alpha, enet_lmin, enet_l1se
+      ),
+      "\u2020Continuous pollutant, meteorological, and outage predictors are z-score standardized (effects per 1-SD increase using training-set means and SDs); calendar month (integer 1\u201312) and categorical season/day-of-week indicators enter on their native unstandardized scales.",
+      sprintf(
+        "\u2021Relative share of total log-loss reduction (Gain) in the comparator 24-hour XGBoost refit (max_depth = %d, nrounds = %d; \u03B7 = 0.05). Full 40-term coefficients, training imputation medians, standardization parameters, and saved model objects are provided in Table S3 and the project repository.",
+        xgb_depth, xgb_rounds
+      )
+    )) |>
+    italic(part = "footer")
+
+  ft
+}
+
+# Build Main-Text Table 3 (Intercept + retained predictors + dropped-terms summary)
+tbl3_ft <- make_table3_ft(include_dropped = FALSE)
+tbl3_ft
+
+# Export Main-Text Table 3 and Supplemental Full Table S3 to Word
+dir.create("output", showWarnings = FALSE, recursive = TRUE)
+page_spec <- prop_section(
+  page_size    = page_size(orient = "portrait", width = 8.5, height = 11),
+  page_margins = page_mar(top = 1, bottom = 1, left = 1, right = 1)
+)
+
+save_as_docx(tbl3_ft, path = "output/Table3_Final_Model_Specification.docx", pr_section = page_spec)
+save_as_docx(make_table3_ft(include_dropped = TRUE), path = "output/TableS3_Full_Predictor_Specification.docx", pr_section = page_spec)
+```
+
+### Publication Figures Setup (Figures 3–6)
+
+```{r}
+#| label: fig-pub-setup
+#| message: false
+dir.create("output/figures", recursive = TRUE, showWarnings = FALSE)
+
+# Load saved development results if not already in environment
+if (!exists("enet_res")) enet_res <- readRDS("data/processed/model1_enet_results.rds")
+if (!exists("xgb_res"))  xgb_res  <- readRDS("data/processed/model3_xgb_results.rds")
+if (!exists("comp_res")) comp_res <- readRDS("output/model_comparison_summary.rds")
+
+# Load full combined OOF predictions (contains both Elastic Net and XGBoost)
+if (file.exists("data/processed/oof_predictions.csv")) {
+  oof_all <- read_csv("data/processed/oof_predictions.csv", show_col_types = FALSE)
+} else {
+  oof_all <- enet_res$oof_preds |>
+    left_join(
+      xgb_res$oof_preds |> select(window, scheme, fold_id, train_row_id, cv_fold, p_xgb),
+      by = c("window", "scheme", "fold_id", "train_row_id")
+    )
+}
+
+# Shared color-blind-safe palette (Duke Blue for final model)
+pal_models <- c(
+  "Elastic Net (24 h)"   = "#00539B",
+  "XGBoost (24 h)"       = "#D95F02",
+  "Persistence Baseline" = "#64748B"
+)
+
+# Shared publication theme (clean sans-serif scaled for 6.5-in Word width)
+theme_pub <- function(base_size = 9) {
+  theme_minimal(base_size = base_size, base_family = "sans") +
+    theme(
+      plot.title        = element_text(face = "bold", size = base_size + 1, color = "#111827", margin = margin(b = 2)),
+      plot.subtitle     = element_text(size = base_size - 0.5, color = "#4B5563", margin = margin(b = 6)),
+      axis.title        = element_text(face = "bold", size = base_size, color = "#1F2937"),
+      axis.text         = element_text(size = base_size - 0.8, color = "#374151"),
+      strip.text        = element_text(face = "bold", size = base_size - 0.3, color = "#00539B"),
+      strip.background  = element_rect(fill = "#F1F5F9", color = NA),
+      panel.grid.minor  = element_blank(),
+      panel.grid.major  = element_line(color = "#E5E7EB", linewidth = 0.35),
+      panel.border      = element_rect(color = "#CBD5E1", fill = NA, linewidth = 0.5),
+      legend.position   = "top",
+      legend.title      = element_blank(),
+      legend.text       = element_text(size = base_size - 0.5, color = "#1F2937"),
+      legend.key.width  = unit(1.2, "lines"),
+      plot.background   = element_rect(fill = "white", color = NA),
+      plot.margin       = margin(6, 8, 6, 8)
+    )
+}
+
+# Helper to extract a single shared legend grob
+get_legend_grob <- function(p) {
+  gt <- ggplotGrob(p)
+  idx <- which(vapply(gt$grobs, function(x) x$name, character(1)) == "guide-box")
+  gt$grobs[[idx[1]]]
+}
+
+# Shared CV scheme labels (3 manuscript designs)
+scheme_levels <- c("random_5fold", "blocked_gap_6fold", "spatiotemporal_loso_12fold")
+scheme_short <- c(
+  random_5fold               = "1. Naive Random\n(5-Fold, Leaking)",
+  blocked_gap_6fold          = "2. Blocked Temporal\n(6-Fold, \u00B17d Gap)",
+  spatiotemporal_loso_12fold = "3. Spatio-Temporal LOSO\n(12-Fold, 2015 Holdout)"
+)
+```
+
+### Figure 3: Leakage & Cross-Validation Scheme Comparison
+
+```{r}
+#| label: fig-2-cv-leakage
+#| fig-width: 6.5
+#| fig-height: 5.8
+#| dpi: 300
+
+# --- Panel A: Pooled Out-of-Fold ROC Curves across the 3 CV Schemes ---
+roc_df <- comp_res$roc_curves_24h |>
+  filter(scheme %in% scheme_levels) |>
+  mutate(
+    Scheme = factor(scheme_short[scheme], levels = unname(scheme_short)),
+    Model  = recode(model,
+      "Model 1: Elastic Net"            = "Elastic Net (24 h)",
+      "Model 2: XGBoost"                = "XGBoost (24 h)",
+      "Benchmark: Persistence Baseline" = "Persistence Baseline"
+    ),
+    Model  = factor(Model, levels = names(pal_models))
+  )
+
+# Compact in-panel AUROC Mean ± SD labels (bottom-right whitespace)
+roc_ann <- comp_res$scheme_comparison_summary |>
+  filter(scheme %in% scheme_levels) |>
+  mutate(
+    Scheme = factor(scheme_short[scheme], levels = unname(scheme_short)),
+    label  = sprintf(
+      "AUROC (Mean \u00B1 SD)\nENet: %.3f \u00B1 %.3f\nXGB:  %.3f \u00B1 %.3f\nPers: %.3f \u00B1 %.3f",
+      enet_24h_mean, enet_24h_sd,
+      xgb_24h_mean,  xgb_24h_sd,
+      persist_mean,  persist_sd
+    )
+  )
+
+p2a_full <- ggplot(roc_df, aes(x = fpr, y = tpr, color = Model, linetype = Model)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dotted", color = "#94A3B8", linewidth = 0.5) +
+  geom_line(linewidth = 0.85) +
+  geom_label(
+    data = roc_ann,
+    aes(x = 0.98, y = 0.03, label = label),
+    inherit.aes = FALSE,
+    hjust = 1, vjust = 0, size = 2.35, lineheight = 1.15,
+    family = "mono", color = "#1F2937",
+    fill = alpha("white", 0.90), label.size = 0.25, label.padding = unit(0.22, "lines")
+  ) +
+  facet_wrap(~ Scheme, nrow = 1) +
+  scale_color_manual(values = pal_models) +
+  scale_linetype_manual(values = c("solid", "solid", "dashed")) +
+  scale_x_continuous(breaks = c(0, 0.5, 1), labels = c("0.0", "0.5", "1.0")) +
+  scale_y_continuous(breaks = c(0, 0.5, 1), labels = c("0.0", "0.5", "1.0")) +
+  coord_equal() +
+  labs(
+    title = "A. Out-of-Fold ROC Curves Across Validation Designs (24 h Window)",
+    x     = "1 \u2212 Specificity (False Positive Rate)",
+    y     = "Sensitivity (True Positive Rate)"
+  ) +
+  theme_pub(base_size = 8.5)
+
+shared_leg <- get_legend_grob(p2a_full)
+p2a <- p2a_full + theme(legend.position = "none")
+
+# --- Panel B: Fold-Level Mean ± SD for AUROC and Brier Score ---
+perf_b <- bind_rows(
+  enet_res$scheme_summary |>
+    filter(window == "24h", scheme %in% scheme_levels) |>
+    transmute(scheme, Model = "Elastic Net (24 h)",
+              AUROC_m = auroc_mean, AUROC_s = auroc_sd,
+              Brier_m = brier_mean, Brier_s = brier_sd),
+  xgb_res$scheme_summary |>
+    filter(window == "24h", scheme %in% scheme_levels) |>
+    transmute(scheme, Model = "XGBoost (24 h)",
+              AUROC_m = auroc_mean, AUROC_s = auroc_sd,
+              Brier_m = brier_mean, Brier_s = brier_sd),
+  comp_res$scheme_comparison_summary |>
+    filter(scheme %in% scheme_levels) |>
+    transmute(scheme, Model = "Persistence Baseline",
+              AUROC_m = persist_mean, AUROC_s = persist_sd,
+              Brier_m = NA_real_,     Brier_s = NA_real_)
+) |>
+  pivot_longer(
+    cols          = c(AUROC_m, AUROC_s, Brier_m, Brier_s),
+    names_to      = c("Metric", ".value"),
+    names_pattern = "^(AUROC|Brier)_([ms])$"
+  ) |>
+  filter(!is.na(m)) |>
+  mutate(
+    Scheme = factor(
+      recode(scheme,
+        random_5fold               = "Naive Random\n(5-fold)",
+        blocked_gap_6fold          = "Blocked Temporal\n(6-fold)",
+        spatiotemporal_loso_12fold = "Spatio-Temp LOSO\n(12-fold)"
+      ),
+      levels = c("Naive Random\n(5-fold)", "Blocked Temporal\n(6-fold)", "Spatio-Temp LOSO\n(12-fold)")
+    ),
+    Metric = factor(
+      recode(Metric,
+        AUROC = "Discrimination: AUROC (Higher is Better)",
+        Brier = "Probabilistic Accuracy: Brier Score (Lower is Better)"
+      ),
+      levels = c("Discrimination: AUROC (Higher is Better)",
+                 "Probabilistic Accuracy: Brier Score (Lower is Better)")
+    ),
+    Model = factor(Model, levels = names(pal_models))
+  )
+
+pd <- position_dodge(width = 0.42)
+
+p2b <- ggplot(perf_b, aes(x = Scheme, y = m, color = Model, shape = Model)) +
+  geom_errorbar(aes(ymin = m - s, ymax = m + s), width = 0.16, linewidth = 0.65, position = pd) +
+  geom_point(size = 2.4, position = pd) +
+  facet_wrap(~ Metric, scales = "free_y", nrow = 1) +
+  scale_color_manual(values = pal_models) +
+  scale_shape_manual(values = c(16, 15, 17)) +
+  labs(
+    title = "B. Fold-Level Performance Shift Under Leakage Control (Mean \u00B1 1 SD)",
+    x     = NULL,
+    y     = "Metric Value"
+  ) +
+  theme_pub(base_size = 8.5) +
+  theme(legend.position = "none")
+
+# Combine into a crisp 6.5 x 5.8 in composite figure
+fig2_grob <- arrangeGrob(
+  shared_leg, p2a, p2b,
+  ncol    = 1,
+  heights = unit.c(unit(0.32, "in"), unit(2.58, "in"), unit(2.90, "in"))
+)
+
+grid.newpage()
+grid.draw(fig2_grob)
+
+ggsave(
+  "output/figures/Figure2_CV_Leakage_Comparison.png",
+  plot = fig2_grob, width = 6.5, height = 5.8, units = "in", dpi = 300, bg = "white"
+)
+```
+
+### Figure 4: Across-Site Heterogeneity (Spatio-Temporal LOSO 12-Fold CV)
+
+```{r}
+#| label: fig-3-loso-heterogeneity
+#| fig-width: 6.5
+#| fig-height: 4.8
+#| dpi: 300
+
+suburban_sites <- c("Changping", "Dingling", "Huairou", "Shunyi")
+
+loso_sites <- comp_res$fold_comparison_long |>
+  filter(scheme == "spatiotemporal_loso_12fold", window == "24h") |>
+  mutate(
+    station = str_remove_all(fold_id, "^LOSO_|_2015$"),
+    Setting = if_else(station %in% suburban_sites,
+                      "Outer Suburban (4 Sites)", "Central Urban (8 Sites)"),
+    Setting = factor(Setting, levels = c("Central Urban (8 Sites)", "Outer Suburban (4 Sites)"))
+  )
+
+# Order stations by Elastic Net AUROC within each setting
+site_order <- loso_sites |>
+  arrange(auroc_enet) |>
+  pull(station)
+
+loso_long <- bind_rows(
+  loso_sites |> transmute(station, Setting, Metric = "AUROC (Higher is Better)",
+                          Model = "Elastic Net (24 h)", value = auroc_enet),
+  loso_sites |> transmute(station, Setting, Metric = "AUROC (Higher is Better)",
+                          Model = "XGBoost (24 h)", value = auroc_xgb),
+  loso_sites |> transmute(station, Setting, Metric = "AUROC (Higher is Better)",
+                          Model = "Persistence Baseline", value = auroc_persist),
+  loso_sites |> transmute(station, Setting, Metric = "Brier Score (Lower is Better)",
+                          Model = "Elastic Net (24 h)", value = brier_enet),
+  loso_sites |> transmute(station, Setting, Metric = "Brier Score (Lower is Better)",
+                          Model = "XGBoost (24 h)", value = brier_xgb)
+) |>
+  mutate(
+    station = factor(station, levels = site_order),
+    Model   = factor(Model, levels = names(pal_models)),
+    Metric  = factor(Metric, levels = c("AUROC (Higher is Better)", "Brier Score (Lower is Better)"))
+  )
+
+# Dumbbell segments linking Elastic Net and XGBoost at each site
+loso_seg <- bind_rows(
+  loso_sites |> transmute(station = factor(station, levels = site_order), Setting,
+                          Metric = "AUROC (Higher is Better)", x_enet = auroc_enet, x_xgb = auroc_xgb),
+  loso_sites |> transmute(station = factor(station, levels = site_order), Setting,
+                          Metric = "Brier Score (Lower is Better)", x_enet = brier_enet, x_xgb = brier_xgb)
+) |>
+  mutate(Metric = factor(Metric, levels = c("AUROC (Higher is Better)", "Brier Score (Lower is Better)")))
+
+# Overall 12-site mean reference lines for Elastic Net and XGBoost
+loso_means <- loso_long |>
+  filter(Model != "Persistence Baseline") |>
+  group_by(Metric, Model) |>
+  summarise(mean_val = mean(value), .groups = "drop")
+
+fig3 <- ggplot(loso_long, aes(x = value, y = station)) +
+  geom_vline(
+    data = loso_means,
+    aes(xintercept = mean_val, color = Model),
+    linetype = "dashed", linewidth = 0.5, alpha = 0.75, show.legend = FALSE
+  ) +
+  geom_segment(
+    data = loso_seg,
+    aes(x = x_enet, xend = x_xgb, y = station, yend = station),
+    color = "#94A3B8", linewidth = 0.75
+  ) +
+  geom_point(aes(color = Model, shape = Model), size = 2.5) +
+  facet_grid(Setting ~ Metric, scales = "free", space = "free_y") +
+  scale_color_manual(values = pal_models) +
+  scale_shape_manual(values = c(16, 15, 17)) +
+  labs(
+    title    = "Site-by-Site Generalization in Spatio-Temporal LOSO CV (2015 Holdout)",
+    subtitle = "Dashed vertical lines indicate 12-site network means; segments connect Elastic Net and XGBoost per held-out site",
+    x        = "Out-of-Fold Performance Metric",
+    y        = NULL
+  ) +
+  theme_pub(base_size = 8.8) +
+  theme(
+    panel.grid.major.y = element_line(color = "#F1F5F9", linewidth = 0.4),
+    strip.text.y       = element_text(angle = 270)
+  )
+
+fig3
+
+ggsave(
+  "output/figures/Figure3_LOSO_Across_Site_Heterogeneity.png",
+  plot = fig3, width = 6.5, height = 4.8, units = "in", dpi = 300, bg = "white"
+)
+```
+
+### Figure 5: Out-of-Fold Calibration Assessment (Primary Leak-Free Designs)
+
+```{r}
+#| label: fig-4-oof-calibration
+#| fig-width: 6.5
+#| fig-height: 3.9
+#| dpi: 300
+
+cal_schemes <- c("blocked_gap_6fold", "spatiotemporal_loso_12fold")
+cal_scheme_lbl <- c(
+  blocked_gap_6fold          = "A. Blocked Temporal 6-Fold CV",
+  spatiotemporal_loso_12fold = "B. Spatio-Temporal LOSO 12-Fold CV"
+)
+
+oof_cal <- oof_all |>
+  filter(window == "24h", scheme %in% cal_schemes) |>
+  select(scheme, y_exceed, p_enet_min, p_xgb) |>
+  pivot_longer(
+    cols      = c(p_enet_min, p_xgb),
+    names_to  = "model_col",
+    values_to = "p"
+  ) |>
+  mutate(
+    y      = as.integer(y_exceed),
+    Model  = factor(
+      if_else(model_col == "p_enet_min", "Elastic Net (24 h)", "XGBoost (24 h)"),
+      levels = c("Elastic Net (24 h)", "XGBoost (24 h)")
+    ),
+    Scheme = factor(cal_scheme_lbl[scheme], levels = unname(cal_scheme_lbl))
+  )
+
+# Compute CITL (offset logistic intercept), Calibration Slope, ICI, Brier, and spline curves
+compute_cal_stats <- function(df) {
+  p_clip <- pmin(pmax(df$p, 1e-6), 1 - 1e-6)
+  lp     <- qlogis(p_clip)
+  y      <- df$y
+
+  fit_citl   <- glm(y ~ 1 + offset(lp), family = binomial())
+  fit_slope  <- glm(y ~ lp, family = binomial())
+  fit_spline <- glm(y ~ splines::ns(lp, df = 4), family = binomial())
+
+  p_smooth <- predict(fit_spline, type = "response")
+  ici      <- mean(abs(df$p - p_smooth))
+  brier    <- mean((y - df$p)^2)
+
+  # Evaluate smooth calibration curve across 1st–99th percentile of predicted risk
+  p_rng  <- quantile(p_clip, probs = c(0.01, 0.99))
+  grid_p <- seq(p_rng[1], p_rng[2], length.out = 180)
+  pred_l <- predict(fit_spline, newdata = data.frame(lp = qlogis(grid_p)),
+                    type = "link", se.fit = TRUE)
+
+  curve_df <- tibble(
+    p_pred = grid_p,
+    p_obs  = plogis(pred_l$fit),
+    lo     = plogis(pred_l$fit - 1.96 * pred_l$se.fit),
+    hi     = plogis(pred_l$fit + 1.96 * pred_l$se.fit)
+  )
+
+  # Decile grouped observed rates with 95% CIs
+  decile_df <- tibble(p = df$p, y = y) |>
+    mutate(bin = ntile(p, 10)) |>
+    group_by(bin) |>
+    summarise(
+      p_pred = mean(p),
+      p_obs  = mean(y),
+      n      = n(),
+      se     = sqrt(p_obs * (1 - p_obs) / n),
+      lo     = pmax(0, p_obs - 1.96 * se),
+      hi     = pmin(1, p_obs + 1.96 * se),
+      .groups = "drop"
+    )
+
+  metrics_df <- tibble(
+    n_obs = length(y),
+    citl  = unname(coef(fit_citl)[1]),
+    slope = unname(coef(fit_slope)[2]),
+    ici   = ici,
+    brier = brier
+  )
+
+  list(metrics = metrics_df, curve = curve_df, deciles = decile_df)
+}
+
+cal_nested <- oof_cal |>
+  group_by(Scheme, Model) |>
+  group_map(~ list(key = .y, res = compute_cal_stats(.x)))
+
+cal_metrics <- map_dfr(cal_nested, ~ bind_cols(.x$key, .x$res$metrics))
+cal_curves  <- map_dfr(cal_nested, ~ bind_cols(.x$key, .x$res$curve))
+cal_deciles <- map_dfr(cal_nested, ~ bind_cols(.x$key, .x$res$deciles))
+
+# Print exact calibration metrics to console for manuscript prose
+print(cal_metrics)
+
+# Build clean upper-left annotation boxes (CITL, Slope, ICI)
+cal_ann <- cal_metrics |>
+  group_by(Scheme) |>
+  summarise(
+    label = paste(
+      c(
+        "Model | Int | Slope | ICI",
+        sprintf("%-4s  |%+.2f | %4.2f  | %.3f",
+                if_else(Model == "Elastic Net (24 h)", "ENet", "XGB"),
+                citl, slope, ici)
+      ),
+      collapse = "\n"
+    ),
+    .groups = "drop"
+  )
+
+# Marginal predicted-probability histogram along bottom baseline (final Elastic Net model)
+hist_df <- oof_cal |>
+  filter(Model == "Elastic Net (24 h)") |>
+  mutate(bin_id = cut(p, breaks = seq(0, 1, by = 0.04), include.lowest = TRUE, labels = FALSE)) |>
+  count(Scheme, bin_id) |>
+  group_by(Scheme) |>
+  mutate(
+    xmin = (bin_id - 1) * 0.04,
+    xmax = bin_id * 0.04,
+    ymax = 0.14 * (n / max(n))
+  ) |>
+  ungroup()
+
+fig4 <- ggplot() +
+  # Bottom predicted-risk distribution bars (Elastic Net)
+  geom_rect(
+    data = hist_df,
+    aes(xmin = xmin, xmax = xmax, ymin = 0, ymax = ymax),
+    fill = "#CBD5E1", color = "white", linewidth = 0.2, alpha = 0.75
+  ) +
+  # Ideal 45-degree calibration line
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "#475569", linewidth = 0.6) +
+  # Flexible calibration ribbons + curves
+  geom_ribbon(
+    data = cal_curves,
+    aes(x = p_pred, ymin = lo, ymax = hi, fill = Model),
+    alpha = 0.14, show.legend = FALSE
+  ) +
+  geom_line(
+    data = cal_curves,
+    aes(x = p_pred, y = p_obs, color = Model),
+    linewidth = 0.9
+  ) +
+  # Decile calibration points
+  geom_point(
+    data = cal_deciles,
+    aes(x = p_pred, y = p_obs, color = Model, shape = Model),
+    size = 1.7, alpha = 0.85
+  ) +
+  # Upper-left calibration metrics summary box
+  geom_label(
+    data = cal_ann,
+    aes(x = 0.02, y = 0.98, label = label),
+    hjust = 0, vjust = 1, size = 2.35, lineheight = 1.2,
+    family = "mono", color = "#1F2937",
+    fill = alpha("white", 0.92), label.size = 0.25, label.padding = unit(0.28, "lines")
+  ) +
+  facet_wrap(~ Scheme, nrow = 1) +
+  scale_color_manual(values = pal_models[1:2]) +
+  scale_fill_manual(values = pal_models[1:2]) +
+  scale_shape_manual(values = c(16, 15)) +
+  scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.2), expand = c(0.01, 0.01)) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.2), expand = c(0.01, 0.01)) +
+  coord_equal() +
+  labs(
+    title    = "Out-of-Fold Probability Calibration (24 h Models)",
+    subtitle = "Natural-spline curves (95% CI), decile event rates, and Elastic Net risk distribution (grey bars)",
+    x        = "Predicted Exceedance Probability",
+    y        = "Observed Exceedance Proportion"
+  ) +
+  theme_pub(base_size = 8.5)
+
+fig4
+
+ggsave(
+  "output/figures/Figure4_OOF_Calibration.png",
+  plot = fig4, width = 6.5, height = 3.9, units = "in", dpi = 300, bg = "white"
+)
+```
+
+### Figure 6: Predictor Stability & Cross-Model Feature Importance
+
+```{r}
+#| label: fig-5-predictor-stability
+#| fig-width: 6.5
+#| fig-height: 5.2
+#| dpi: 300
+
+# labels matching Table 3
+term_labels_fig5 <- c(
+  PM25_last        = "PM2.5, 23:00 reading",
+  PM25_mean_24h    = "PM2.5, 24 h mean",
+  PM25_max_24h     = "PM2.5, 24 h peak",
+  PM10_mean_24h    = "PM10, 24 h mean",
+  SO2_max_24h      = "SO2, 24 h peak",
+  NO2_max_24h      = "NO2, 24 h peak",
+  CO_mean_24h      = "CO, 24 h mean",
+  O3_mean_24h      = "O3, 24 h mean",
+  O3_max_24h       = "O3, 24 h peak",
+  TEMP_min_24h     = "Temperature, 24 h min",
+  PRES_min_24h     = "Air pressure, 24 h min",
+  WSPM_min_24h     = "Wind speed, 24 h min",
+  WSPM_max_24h     = "Wind speed, 24 h peak",
+  RAIN_total_24h   = "Rainfall, 24 h total",
+  wind_v_mean_24h  = "Wind v-comp. (southerly +)",
+  n_outage_24h     = "Monitor outage hours (24 h)",
+  month            = "Calendar month (1\u201312)*",
+  dowThu           = "Day of week: Thursday*"
+)
+
+fold_denoms <- c(random_5fold = 5L, blocked_gap_6fold = 6L, spatiotemporal_loso_12fold = 12L)
+
+sel_pct_f5 <- enet_res$fold_coefs |>
+  filter(window == "24h", rule == "lambda.min", scheme %in% names(fold_denoms)) |>
+  group_by(term, scheme) |>
+  summarise(pct = 100 * sum(kept) / fold_denoms[first(scheme)], .groups = "drop") |>
+  pivot_wider(names_from = scheme, values_from = pct, values_fill = 0)
+
+xgb_gain_f5 <- xgb_res$refit_24h$importance |>
+  transmute(term = Feature, xgb_gain = 100 * Gain)
+
+fig5_df <- enet_res$table_2_3_24h |>
+  filter(kept) |>
+  select(term, beta, fold_beta_min, fold_beta_max) |>
+  left_join(sel_pct_f5,  by = "term") |>
+  left_join(xgb_gain_f5, by = "term") |>
+  mutate(
+    xgb_gain = replace_na(xgb_gain, 0),
+    label    = coalesce(unname(term_labels_fig5[term]), term),
+    tier     = if_else(
+      random_5fold == 100 & blocked_gap_6fold == 100 & spatiotemporal_loso_12fold == 100,
+      "Core (100% Across All CV Schemes)",
+      "Secondary Retained (Final Refit)"
+    ),
+    tier     = factor(tier, levels = c("Core (100% Across All CV Schemes)",
+                                       "Secondary Retained (Final Refit)"))
+  ) |>
+  arrange(tier, desc(abs(beta))) |>
+  mutate(label = factor(label, levels = rev(label)))
+
+pal_tier <- c(
+  "Core (100% Across All CV Schemes)" = "#00539B",
+  "Secondary Retained (Final Refit)"  = "#D95F02"
+)
+
+# Panel A: Elastic Net Standardized Beta + Blocked CV [Min, Max] Range
+p5a_full <- ggplot(fig5_df, aes(x = beta, y = label, color = tier)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "#475569", linewidth = 0.5) +
+  geom_errorbarh(
+    aes(xmin = fold_beta_min, xmax = fold_beta_max),
+    height = 0.28, linewidth = 0.65, alpha = 0.75
+  ) +
+  geom_point(size = 2.4) +
+  scale_color_manual(values = pal_tier) +
+  scale_x_continuous(limits = c(-0.40, 1.95), breaks = seq(0, 1.5, 0.5)) +
+  labs(
+    title    = "A. Elastic Net Refit \u03B2",
+    subtitle = "Points: full refit | Bars: Blocked CV range",
+    x        = "Standardized Log-Odds (\u03B2)",
+    y        = NULL
+  ) +
+  theme_pub(base_size = 8.5) +
+  theme(
+    panel.grid.major.y = element_line(color = "#F1F5F9", linewidth = 0.35),
+    plot.margin        = margin(4, 4, 4, 4)
+  )
+
+leg_f5 <- get_legend_grob(p5a_full)
+p5a    <- p5a_full + theme(legend.position = "none")
+
+# Panel B: Comparator XGBoost Relative Gain (%) aligned on identical rows
+core_gain_sum    <- sum(fig5_df$xgb_gain[fig5_df$tier == "Core (100% Across All CV Schemes)"])
+dropped_gain_sum <- 100 - sum(fig5_df$xgb_gain)
+
+p5b <- ggplot(fig5_df, aes(x = xgb_gain, y = label, fill = tier)) +
+  geom_col(width = 0.65, alpha = 0.90) +
+  geom_text(
+    aes(label = if_else(xgb_gain >= 0.05, sprintf("%.1f%%", xgb_gain), "0.0%")),
+    hjust = -0.15, size = 2.4, color = "#374151"
+  ) +
+  scale_fill_manual(values = pal_tier) +
+  scale_x_continuous(limits = c(0, 86), breaks = seq(0, 75, 25), expand = c(0, 0)) +
+  labs(
+    title    = "B. XGBoost Gain (%)",
+    subtitle = sprintf("Core 8 = %.1f%% | 22 dropped = %.1f%%", core_gain_sum, dropped_gain_sum),
+    x        = "Relative Log-Loss Gain (%)",
+    y        = NULL
+  ) +
+  theme_pub(base_size = 8.5) +
+  theme(
+    legend.position    = "none",
+    axis.text.y        = element_blank(),
+    axis.ticks.y       = element_blank(),
+    panel.grid.major.y = element_line(color = "#F1F5F9", linewidth = 0.35),
+    plot.margin        = margin(4, 6, 4, 2)
+  )
+
+# Exact row-height alignment across Panels A and B
+g5a <- ggplotGrob(p5a)
+g5b <- ggplotGrob(p5b)
+max_h <- unit.pmax(g5a$heights, g5b$heights)
+g5a$heights <- max_h
+g5b$heights <- max_h
+
+body_f5 <- arrangeGrob(g5a, g5b, ncol = 2, widths = unit(c(4.05, 2.45), "in"))
+
+fig5_grob <- arrangeGrob(
+  leg_f5, body_f5,
+  ncol    = 1,
+  heights = unit.c(unit(0.32, "in"), unit(4.88, "in"))
+)
+
+grid.newpage()
+grid.draw(fig5_grob)
+
+ggsave(
+  "output/figures/Figure5_Predictor_Stability_Importance.png",
+  plot = fig5_grob, width = 6.5, height = 5.2, units = "in", dpi = 300, bg = "white"
+)
+```
